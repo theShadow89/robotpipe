@@ -1,0 +1,21 @@
+# Build directories
+build/
+install/
+log/
+
+# CMake temporary files
+CMakeUserPresets.json
+CMakeFiles/
+CMakeCache.txt
+*.cmake
+
+# Compiled binaries and libraries
+*.a
+*.so
+*.o
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*~

@@ -1,0 +1,51 @@
+skill_name: "VisualServoingSkill"
+version: "1.0.0"
+
+streams:
+  - name: "camera_frames"
+    capacity: 50
+    policy: "DropOldest"
+  - name: "object_boxes"
+    capacity: 50
+    policy: "DropOldest"
+  - name: "target_poses"
+    capacity: 50
+    policy: "DropOldest"
+  - name: "robot_cmd_vel"
+    capacity: 50
+    policy: "DropOldest"
+  - name: "telemetry_error"
+    capacity: 50
+    policy: "DropOldest"
+
+nodes:
+  - id: "detector"
+    calculator: "ObjectDetectorCalculator"
+    inputs:
+      IMAGE: "camera_frames"
+    outputs:
+      BOXES: "object_boxes"
+    side_packets:
+      TARGET_LABEL: "target_cylinder"
+    sync_policy: "PassThrough"
+
+  - id: "pose_estimator"
+    calculator: "PoseEstimatorCalculator"
+    inputs:
+      BOXES: "object_boxes"
+    outputs:
+      TARGET_POSE: "target_poses"
+    sync_policy: "PassThrough"
+
+  - id: "visual_servoing"
+    calculator: "VisualServoingCalculator"
+    inputs:
+      TARGET_POSE: "target_poses"
+    outputs:
+      CMD_VEL: "robot_cmd_vel"
+      ERROR_DIST: "telemetry_error"
+    side_packets:
+      DESIRED_DISTANCE: 0.5
+      KP_LINEAR: 1.2
+      KP_ANGULAR: 1.5
+    sync_policy: "PassThrough"

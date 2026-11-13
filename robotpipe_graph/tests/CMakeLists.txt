@@ -1,0 +1,14 @@
+add_executable(test_robotpipe_graph
+    test_graph.cpp
+    test_yaml_parser.cpp
+)
+
+target_link_libraries(test_robotpipe_graph
+    PRIVATE
+        robotpipe_graph
+        GTest::gtest_main
+)
+
+add_test(NAME graph_tests COMMAND test_robotpipe_graph)
+include(GoogleTest)
+gtest_discover_tests(test_robotpipe_graph)

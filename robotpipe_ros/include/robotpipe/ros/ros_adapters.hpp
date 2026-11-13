@@ -1,0 +1,164 @@
+#pragma once
+
+#include "robotpipe/core/packet.hpp"
+#include "robotpipe/core/packet_queue.hpp"
+#include "robotpipe/core/status.hpp"
+#include "robotpipe/ros/timestamp_bridge.hpp"
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp_lifecycle/lifecycle_node.hpp>
+#include <rclcpp_lifecycle/lifecycle_publisher.hpp>
+#include <concepts>
+#include <memory>
+#include <string>
+#include <atomic>
+
+namespace robotpipe::ros {
+
+// C++20 Concept to detect ROS 2 messages with standard header
+template <typename T>
+concept HasHeader = requires(const T& t) {
+    { t.header.stamp } -> std::convertible_to<builtin_interfaces::msg::Time>;
+};
+
+// Base interface for ingress boundary adapters
+class SourceAdapterInterface {
+public:
+    virtual ~SourceAdapterInterface() = default;
+    virtual void Activate() = 0;
+    virtual void Deactivate() = 0;
+    [[nodiscard]] virtual const std::string& GetTopic() const noexcept = 0;
+    [[nodiscard]] virtual const std::string& GetStreamName() const noexcept = 0;
+};
+
+// Templated ROS 2 Subscriber -> Graph Input Stream Adapter
+template <typename MsgT>
+class RosSourceAdapter : public SourceAdapterInterface {
+public:
+    RosSourceAdapter(rclcpp_lifecycle::LifecycleNode* node,
+                     std::string topic,
+                     std::string stream_name,
+                     std::shared_ptr<core::PacketQueue> target_queue,
+                     rclcpp::QoS qos = rclcpp::QoS(10))
+        : node_(node),
+          topic_(std::move(topic)),
+          stream_name_(std::move(stream_name)),
+          queue_(std::move(target_queue)),
+          qos_(qos),
+          is_active_(false) {}
+
+    void Activate() override {
+        if (is_active_) return;
+        sub_ = node_->create_subscription<MsgT>(
+            topic_,
+            qos_,
+            [this](std::shared_ptr<const MsgT> msg) {
+                if (!is_active_) return;
+
+                core::Timestamp ts;
+                if constexpr (HasHeader<MsgT>) {
+                    ts = FromRosTimeMsg(msg->header.stamp);
+                    // Fallback to node clock if message stamp was unset
+                    if (ts.nanoseconds() == 0) {
+                        ts = FromRosTime(node_->now());
+                    }
+                } else {
+                    ts = FromRosTime(node_->now());
+                }
+
+                // Zero-copy wrapping of the ROS message pointer
+                auto packet = core::Packet::MakeShared<MsgT>(msg, ts);
+                queue_->Push(std::move(packet));
+            });
+        is_active_ = true;
+    }
+
+    void Deactivate() override {
+        is_active_ = false;
+        sub_.reset();
+    }
+
+    [[nodiscard]] const std::string& GetTopic() const noexcept override { return topic_; }
+    [[nodiscard]] const std::string& GetStreamName() const noexcept override { return stream_name_; }
+
+private:
+    rclcpp_lifecycle::LifecycleNode* node_;
+    std::string topic_;
+    std::string stream_name_;
+    std::shared_ptr<core::PacketQueue> queue_;
+    rclcpp::QoS qos_;
+    std::atomic<bool> is_active_;
+    typename rclcpp::Subscription<MsgT>::SharedPtr sub_;
+};
+
+// Base interface for egress boundary adapters
+class SinkAdapterInterface {
+public:
+    virtual ~SinkAdapterInterface() = default;
+    virtual void Activate() = 0;
+    virtual void Deactivate() = 0;
+    virtual void SpinOnce() = 0;
+    [[nodiscard]] virtual const std::string& GetTopic() const noexcept = 0;
+    [[nodiscard]] virtual const std::string& GetStreamName() const noexcept = 0;
+};
+
+// Templated Graph Output Stream -> ROS 2 Publisher Adapter
+template <typename MsgT>
+class RosSinkAdapter : public SinkAdapterInterface {
+public:
+    RosSinkAdapter(rclcpp_lifecycle::LifecycleNode* node,
+                   std::string topic,
+                   std::string stream_name,
+                   std::shared_ptr<core::PacketQueue> source_queue,
+                   rclcpp::QoS qos = rclcpp::QoS(10))
+        : node_(node),
+          topic_(std::move(topic)),
+          stream_name_(std::move(stream_name)),
+          queue_(std::move(source_queue)),
+          qos_(qos),
+          is_active_(false) {
+        pub_ = node_->create_publisher<MsgT>(topic_, qos_);
+    }
+
+    void Activate() override {
+        if (is_active_) return;
+        if (pub_) {
+            pub_->on_activate();
+        }
+        is_active_ = true;
+    }
+
+    void Deactivate() override {
+        if (!is_active_) return;
+        is_active_ = false;
+        if (pub_) {
+            pub_->on_deactivate();
+        }
+    }
+
+    void SpinOnce() override {
+        if (!is_active_ || !queue_) return;
+
+        core::Packet packet;
+        // Pop all currently available packets without blocking
+        while (queue_->TryPop(packet)) {
+            if (packet.ValidateType<MsgT>()) {
+                const auto& msg = packet.Get<MsgT>();
+                pub_->publish(msg);
+            }
+        }
+    }
+
+    [[nodiscard]] const std::string& GetTopic() const noexcept override { return topic_; }
+    [[nodiscard]] const std::string& GetStreamName() const noexcept override { return stream_name_; }
+
+private:
+    rclcpp_lifecycle::LifecycleNode* node_;
+    std::string topic_;
+    std::string stream_name_;
+    std::shared_ptr<core::PacketQueue> queue_;
+    rclcpp::QoS qos_;
+    std::atomic<bool> is_active_;
+    typename rclcpp_lifecycle::LifecyclePublisher<MsgT>::SharedPtr pub_;
+};
+
+} // namespace robotpipe::ros

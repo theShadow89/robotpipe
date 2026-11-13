@@ -1,0 +1,39 @@
+{
+  "name": "RobotPipe ROS 2 DevContainer",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": {
+      "ROS_DISTRO": "jazzy",
+      "USERNAME": "stefano",
+      "USER_UID": "1000",
+      "USER_GID": "1000"
+    }
+  },
+  "workspaceFolder": "/workspaces/robotpipe",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/robotpipe,type=bind",
+  "runArgs": [
+    "--network=host",
+    "--ipc=host",
+    "--pid=host",
+    "--privileged"
+  ],
+  "containerUser": "stefano",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cpptools-extension-pack",
+        "ms-vscode.cmake-tools",
+        "ms-iot.vscode-ros",
+        "twxs.cmake",
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "cmake.generator": "Ninja",
+        "cmake.buildDirectory": "${workspaceFolder}/build",
+        "ros.rosDistro": "jazzy"
+      }
+    }
+  },
+  "postCreateCommand": "sudo rosdep update || true"
+}

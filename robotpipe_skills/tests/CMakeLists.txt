@@ -1,0 +1,26 @@
+add_executable(test_visual_servoing_skill
+    test_visual_servoing_skill.cpp
+)
+
+target_link_libraries(test_visual_servoing_skill
+    PRIVATE
+        robotpipe_skills
+        GTest::gtest_main
+)
+
+add_test(NAME visual_servoing_skill_test COMMAND test_visual_servoing_skill)
+include(GoogleTest)
+gtest_discover_tests(test_visual_servoing_skill)
+
+add_executable(test_benchmark
+    test_benchmark.cpp
+)
+
+target_link_libraries(test_benchmark
+    PRIVATE
+        robotpipe_skills
+        GTest::gtest_main
+)
+
+add_test(NAME benchmark_test COMMAND test_benchmark)
+gtest_discover_tests(test_benchmark)
