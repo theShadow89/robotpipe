@@ -62,6 +62,15 @@ public:
         return timestamp_;
     }
 
+    // Creates a new Packet referencing the exact same immutable payload with an updated timestamp (zero-copy)
+    [[nodiscard]] Packet AtTimestamp(Timestamp new_ts) const noexcept {
+        Packet p;
+        p.data_ = data_;
+        p.type_info_ = type_info_;
+        p.timestamp_ = new_ts;
+        return p;
+    }
+
     // Type checking
     template <typename T>
     [[nodiscard]] bool ValidateType() const noexcept {

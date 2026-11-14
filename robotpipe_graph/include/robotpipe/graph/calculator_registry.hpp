@@ -67,6 +67,8 @@ private:
     std::unordered_map<std::string, FactoryFunc> factories_;
 };
 
+void RegisterCoreCalculators();
+
 #define ROBOTPIPE_REGISTER_CALCULATOR(name, CalculatorClass) \
     namespace { \
     const bool _registered_##CalculatorClass = \

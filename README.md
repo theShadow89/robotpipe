@@ -286,7 +286,7 @@ TBD
 ## 🗺️ Roadmap
 
 - [x] ROS 2 Action Server Bridge (`ExecuteSkill` action protocol)
-- [ ] Delay-1 Calculator for explicit feedback loops (Z⁻¹ operator)
+- [x] Delay-1 Calculator for explicit feedback loops (Z⁻¹ operator)
 - [ ] Enhanced graph validation (type consistency, dangling port detection)
 - [ ] Python bindings (nanobind/pybind11)
 - [ ] Per-node telemetry & DOT/Mermaid graph export

@@ -63,7 +63,7 @@ public:
         return calculator_->InitContract(&contract_);
     }
 
-    core::Status Open() {
+    core::Status Open(const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& stream_queues = {}) {
         if (!calculator_) {
             return core::Status::FailedPrecondition("No calculator assigned to node " + id_);
         }
@@ -71,7 +71,27 @@ public:
         for (const auto& [tag, packet] : side_packets_) {
             ctx.SetSidePacket(tag, packet);
         }
-        return calculator_->Open(&ctx);
+        auto status = calculator_->Open(&ctx);
+        if (!status.ok()) return status;
+
+        // Dispatch initial seed tokens emitted during Open()
+        for (const auto& [tag, packets] : ctx.GetEmittedOutputs()) {
+            auto conn_it = output_connections_.find(tag);
+            if (conn_it == output_connections_.end()) {
+                continue;
+            }
+            const std::string& stream_name = conn_it->second;
+            auto queue_it = stream_queues.find(stream_name);
+            if (queue_it != stream_queues.end() && queue_it->second) {
+                for (const auto& pkt : packets) {
+                    auto push_status = queue_it->second->Push(pkt);
+                    if (!push_status.ok()) {
+                        return push_status;
+                    }
+                }
+            }
+        }
+        return core::Status::Ok();
     }
 
     core::Status Close() {

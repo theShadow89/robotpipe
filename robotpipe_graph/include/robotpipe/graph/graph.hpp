@@ -115,7 +115,7 @@ public:
             auto status = node->InitContract();
             if (!status.ok()) return status;
 
-            status = node->Open();
+            status = node->Open(streams_);
             if (!status.ok()) return status;
         }
 
@@ -191,6 +191,14 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept { return is_open_; }
     [[nodiscard]] size_t NodeCount() const noexcept { return nodes_.size(); }
     [[nodiscard]] size_t StreamCount() const noexcept { return streams_.size(); }
+
+    [[nodiscard]] const std::vector<std::unique_ptr<GraphNode>>& GetNodes() const noexcept {
+        return nodes_;
+    }
+
+    [[nodiscard]] const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& GetStreams() const noexcept {
+        return streams_;
+    }
 
 private:
     void WorkerLoop() {
