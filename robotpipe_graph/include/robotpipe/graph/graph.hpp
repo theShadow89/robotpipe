@@ -58,6 +58,21 @@ public:
         return nullptr;
     }
 
+    core::Status SetSidePacket(const std::string& node_id, const std::string& tag, core::Packet packet) {
+        auto* node = GetNode(node_id);
+        if (!node) {
+            return core::Status::NotFound("Node not found: " + node_id);
+        }
+        node->SetSidePacket(tag, std::move(packet));
+        return core::Status::Ok();
+    }
+
+    void SetGlobalSidePacket(const std::string& tag, core::Packet packet) {
+        for (auto& node : nodes_) {
+            node->SetSidePacket(tag, packet);
+        }
+    }
+
     core::Status PushInput(const std::string& stream_name, core::Packet packet) {
         auto stream = GetStream(stream_name);
         if (!stream) {

@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
-project(robotpipe VERSION 0.1.0 LANGUAGES CXX)
+project(robotpipe VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Compiler warning flags
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -32,7 +33,8 @@ add_subdirectory(robotpipe_graph)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 find_package(rclcpp QUIET)
 if(rclcpp_FOUND)
-    message(STATUS "ROS 2 environment detected. Building robotpipe_ros and robotpipe_skills.")
+    message(STATUS "ROS 2 environment detected. Building robotpipe_msgs, robotpipe_ros and robotpipe_skills.")
+    add_subdirectory(robotpipe_msgs)
     add_subdirectory(robotpipe_ros)
     add_subdirectory(robotpipe_skills)
 else()

@@ -64,9 +64,16 @@ robotpipe/
 │   ├── src/
 │   └── tests/
 │
+├── robotpipe_msgs/          # ROS 2 action & message definitions
+│   ├── action/
+│   │   └── ExecuteSkill.action             # Standard goal/feedback/result action
+│   ├── CMakeLists.txt
+│   └── package.xml
+│
 ├── robotpipe_ros/           # ROS 2 middleware bridge
 │   ├── include/robotpipe/ros/
 │   │   ├── skill_runner_node.hpp           # Lifecycle-managed skill executor
+│   │   ├── skill_action_bridge.hpp         # Action server bridge (goal/feedback/result)
 │   │   ├── ros_adapters.hpp                # Templated Source/Sink adapters
 │   │   └── timestamp_bridge.hpp            # rclcpp::Time ↔ Timestamp conversion
 │   ├── src/
@@ -278,9 +285,10 @@ TBD
 
 ## 🗺️ Roadmap
 
-- [ ] Python bindings (nanobind/pybind11)
+- [x] ROS 2 Action Server Bridge (`ExecuteSkill` action protocol)
 - [ ] Delay-1 Calculator for explicit feedback loops (Z⁻¹ operator)
 - [ ] Enhanced graph validation (type consistency, dangling port detection)
+- [ ] Python bindings (nanobind/pybind11)
 - [ ] Per-node telemetry & DOT/Mermaid graph export
 - [ ] Deterministic record & replay
 - [ ] Real sensor integration (YOLO + Gazebo simulation)

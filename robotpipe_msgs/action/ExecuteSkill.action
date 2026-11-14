@@ -1,0 +1,17 @@
+# Goal: parameters to configure and trigger the skill execution
+string skill_name
+string skill_yaml_path
+string[] side_packet_keys
+string[] side_packet_values
+
+---
+# Result: final execution status and elapsed time
+bool success
+string message
+int64 execution_time_ns
+
+---
+# Feedback: continuous telemetry emitted during execution
+float64 progress
+string current_state
+float64 metric_value
