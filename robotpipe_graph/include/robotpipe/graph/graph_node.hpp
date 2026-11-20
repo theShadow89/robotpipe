@@ -60,7 +60,14 @@ public:
         if (!calculator_) {
             return core::Status::FailedPrecondition("No calculator assigned to node " + id_);
         }
-        return calculator_->InitContract(&contract_);
+        if (is_contract_initialized_) {
+            return core::Status::Ok();
+        }
+        auto status = calculator_->InitContract(&contract_);
+        if (status.ok()) {
+            is_contract_initialized_ = true;
+        }
+        return status;
     }
 
     core::Status Open(const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& stream_queues = {}) {
@@ -160,6 +167,7 @@ private:
     std::unordered_map<std::string, std::string> input_connections_;
     std::unordered_map<std::string, std::string> output_connections_;
     std::unordered_map<std::string, core::Packet> side_packets_;
+    bool is_contract_initialized_{false};
 };
 
 } // namespace robotpipe::graph

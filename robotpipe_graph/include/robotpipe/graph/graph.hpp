@@ -91,37 +91,7 @@ public:
         return stream->Pop(out_packet, timeout);
     }
 
-    core::Status Open() {
-        if (is_open_) {
-            return core::Status::Ok();
-        }
-
-        // Wire streams to each node's input handler
-        for (auto& node : nodes_) {
-            auto handler = node->GetInputStreamHandler();
-            if (!handler) {
-                return core::Status::FailedPrecondition("Node " + node->GetId() + " has no input handler.");
-            }
-
-            for (const auto& [tag, stream_name] : node->GetInputConnections()) {
-                auto stream_queue = GetStream(stream_name);
-                if (!stream_queue) {
-                    return core::Status::NotFound("Stream '" + stream_name +
-                                                  "' connected to node '" + node->GetId() + "' not found.");
-                }
-                handler->AddStream(tag, stream_queue);
-            }
-
-            auto status = node->InitContract();
-            if (!status.ok()) return status;
-
-            status = node->Open(streams_);
-            if (!status.ok()) return status;
-        }
-
-        is_open_ = true;
-        return core::Status::Ok();
-    }
+    core::Status Open();
 
     // Single synchronous step across all nodes that are currently ready (snapshot-based)
     bool Step() {
@@ -228,5 +198,49 @@ private:
     std::vector<std::unique_ptr<GraphNode>> nodes_;
     std::vector<std::thread> workers_;
 };
+
+} // namespace robotpipe::graph
+
+#include "robotpipe/graph/graph_validator.hpp"
+
+namespace robotpipe::graph {
+
+inline core::Status Graph::Open() {
+    if (is_open_) {
+        return core::Status::Ok();
+    }
+
+    // 1. Static pre-flight validation (type consistency, dangling ports, cycle safety)
+    auto val_status = GraphValidator::Validate(*this);
+    if (!val_status.ok()) {
+        return val_status;
+    }
+
+    // 2. Wire streams to each node's input handler
+    for (auto& node : nodes_) {
+        auto handler = node->GetInputStreamHandler();
+        if (!handler) {
+            return core::Status::FailedPrecondition("Node " + node->GetId() + " has no input handler.");
+        }
+
+        for (const auto& [tag, stream_name] : node->GetInputConnections()) {
+            auto stream_queue = GetStream(stream_name);
+            if (!stream_queue) {
+                return core::Status::NotFound("Stream '" + stream_name +
+                                              "' connected to node '" + node->GetId() + "' not found.");
+            }
+            handler->AddStream(tag, stream_queue);
+        }
+
+        auto status = node->InitContract();
+        if (!status.ok()) return status;
+
+        status = node->Open(streams_);
+        if (!status.ok()) return status;
+    }
+
+    is_open_ = true;
+    return core::Status::Ok();
+}
 
 } // namespace robotpipe::graph
