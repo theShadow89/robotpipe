@@ -288,7 +288,7 @@ TBD
 - [x] ROS 2 Action Server Bridge (`ExecuteSkill` action protocol)
 - [x] Delay-1 Calculator for explicit feedback loops (Z⁻¹ operator)
 - [x] Enhanced graph validation (type consistency, dangling port detection)
-- [ ] Python bindings (nanobind/pybind11)
+- [x] Python bindings (pybind11 wrappers, custom Python calculators, YAML execution)
 - [ ] Per-node telemetry & DOT/Mermaid graph export
 - [ ] Deterministic record & replay
 - [ ] Real sensor integration (YOLO + Gazebo simulation)

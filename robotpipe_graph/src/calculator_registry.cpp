@@ -3,6 +3,11 @@
 
 namespace robotpipe::graph {
 
+CalculatorRegistry& CalculatorRegistry::Instance() {
+    static CalculatorRegistry instance;
+    return instance;
+}
+
 void RegisterCoreCalculators() {
     CalculatorRegistry::Instance().Register("Delay1Calculator", []() {
         return std::make_unique<core::Delay1Calculator>();

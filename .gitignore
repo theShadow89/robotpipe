@@ -19,3 +19,10 @@ CMakeCache.txt
 .idea/
 *.swp
 *~
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+

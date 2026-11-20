@@ -14,10 +14,7 @@ class CalculatorRegistry {
 public:
     using FactoryFunc = std::function<std::unique_ptr<core::Calculator>()>;
 
-    static CalculatorRegistry& Instance() {
-        static CalculatorRegistry instance;
-        return instance;
-    }
+    static CalculatorRegistry& Instance();
 
     bool Register(const std::string& name, FactoryFunc factory) {
         std::lock_guard<std::mutex> lock(mutex_);

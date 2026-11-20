@@ -105,16 +105,23 @@ core::Status YamlParser::ParseString(const std::string& yaml_content, Graph& out
 
                         // Type inference from YAML node
                         if (val_node.IsScalar()) {
-                            try {
-                                int val_int = val_node.as<int>();
-                                node->SetSidePacket(tag, core::Packet::Make<int>(core::Timestamp::Min(), val_int));
-                            } catch (...) {
+                            std::string str_val = val_node.as<std::string>();
+                            if (str_val == "true" || str_val == "false" ||
+                                str_val == "True" || str_val == "False") {
+                                bool val_b = (str_val == "true" || str_val == "True");
+                                node->SetSidePacket(tag, core::Packet::Make<bool>(core::Timestamp::Min(), val_b));
+                            } else {
                                 try {
-                                    double val_dbl = val_node.as<double>();
-                                    node->SetSidePacket(tag, core::Packet::Make<double>(core::Timestamp::Min(), val_dbl));
+                                    int val_int = val_node.as<int>();
+                                    node->SetSidePacket(tag, core::Packet::Make<int>(core::Timestamp::Min(), val_int));
                                 } catch (...) {
-                                    node->SetSidePacket(tag, core::Packet::Make<std::string>(
-                                        core::Timestamp::Min(), val_node.as<std::string>()));
+                                    try {
+                                        double val_dbl = val_node.as<double>();
+                                        node->SetSidePacket(tag, core::Packet::Make<double>(core::Timestamp::Min(), val_dbl));
+                                    } catch (...) {
+                                        node->SetSidePacket(tag, core::Packet::Make<std::string>(
+                                            core::Timestamp::Min(), str_val));
+                                    }
                                 }
                             }
                         }
