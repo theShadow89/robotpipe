@@ -5,6 +5,8 @@
 #include "robotpipe/graph/graph.hpp"
 #include "robotpipe/graph/graph_validator.hpp"
 #include "robotpipe/graph/yaml_parser.hpp"
+#include "robotpipe/graph/graph_telemetry.hpp"
+#include "robotpipe/graph/graph_exporter.hpp"
 
 #include <pybind11/stl.h>
 #include <pybind11/functional.h>
@@ -21,17 +23,30 @@ public:
     std::string id;
     py::object calc;
     std::shared_ptr<PyHandler> handler;
+    std::string calculator_type;
     std::unordered_map<std::string, std::string> inputs;
     std::unordered_map<std::string, std::string> outputs;
     std::unordered_map<std::string, Packet> side_packets;
 
-    PyGraphNode(std::string id_in, py::object calc_in, std::shared_ptr<PyHandler> handler_in = nullptr)
-        : id(std::move(id_in)), calc(std::move(calc_in)), handler(std::move(handler_in)) {}
+    PyGraphNode(std::string id_in,
+                py::object calc_in,
+                std::shared_ptr<PyHandler> handler_in = nullptr,
+                std::string calc_type = "")
+        : id(std::move(id_in)),
+          calc(std::move(calc_in)),
+          handler(std::move(handler_in)),
+          calculator_type(std::move(calc_type)) {
+        if (calculator_type.empty() && py::isinstance<py::str>(calc)) {
+            calculator_type = calc.cast<std::string>();
+        }
+    }
 
     void ConnectInput(const std::string& tag, const std::string& stream) { inputs[tag] = stream; }
     void ConnectOutput(const std::string& tag, const std::string& stream) { outputs[tag] = stream; }
     void SetSidePacket(const std::string& tag, Packet p) { side_packets[tag] = std::move(p); }
     [[nodiscard]] const std::string& GetId() const noexcept { return id; }
+    [[nodiscard]] const std::string& GetCalculatorType() const noexcept { return calculator_type; }
+    void SetCalculatorType(std::string type) { calculator_type = std::move(type); }
     [[nodiscard]] const std::unordered_map<std::string, std::string>& GetInputConnections() const noexcept { return inputs; }
     [[nodiscard]] const std::unordered_map<std::string, std::string>& GetOutputConnections() const noexcept { return outputs; }
     [[nodiscard]] const std::unordered_map<std::string, Packet>& GetSidePackets() const noexcept { return side_packets; }
@@ -55,7 +70,7 @@ public:
             in_handler = std::make_unique<PassThroughHandler>();
         }
 
-        auto node = std::make_unique<GraphNode>(id, std::move(calculator), std::move(in_handler));
+        auto node = std::make_unique<GraphNode>(id, std::move(calculator), std::move(in_handler), calculator_type);
         for (const auto& [tag, stream] : inputs) {
             node->ConnectInput(tag, stream);
         }
@@ -70,6 +85,68 @@ public:
 };
 
 void BindGraph(py::module_& m) {
+    // ---------------------------------------------------------
+    // Telemetry Structures
+    // ---------------------------------------------------------
+    py::class_<NodeTelemetry>(m, "NodeTelemetry")
+        .def_readonly("node_id", &NodeTelemetry::node_id)
+        .def_readonly("calculator_type", &NodeTelemetry::calculator_type)
+        .def_readonly("execution_count", &NodeTelemetry::execution_count)
+        .def_readonly("total_execution_time_ns", &NodeTelemetry::total_execution_time_ns)
+        .def_readonly("last_execution_time_ns", &NodeTelemetry::last_execution_time_ns)
+        .def_readonly("min_execution_time_ns", &NodeTelemetry::min_execution_time_ns)
+        .def_readonly("max_execution_time_ns", &NodeTelemetry::max_execution_time_ns)
+        .def_readonly("last_input_timestamp", &NodeTelemetry::last_input_timestamp)
+        .def("MeanExecutionTimeUs", &NodeTelemetry::MeanExecutionTimeUs)
+        .def("LastExecutionTimeUs", &NodeTelemetry::LastExecutionTimeUs)
+        .def("MinExecutionTimeUs", &NodeTelemetry::MinExecutionTimeUs)
+        .def("MaxExecutionTimeUs", &NodeTelemetry::MaxExecutionTimeUs)
+        .def("__repr__", [](const NodeTelemetry& t) {
+            return "<NodeTelemetry: " + t.node_id + " (" + t.calculator_type + ") " +
+                   std::to_string(t.execution_count) + " runs, mean=" +
+                   std::to_string(t.MeanExecutionTimeUs()) + " us>";
+        });
+
+    py::class_<StreamTelemetry>(m, "StreamTelemetry")
+        .def_readonly("stream_name", &StreamTelemetry::stream_name)
+        .def_readonly("current_size", &StreamTelemetry::current_size)
+        .def_readonly("max_capacity", &StreamTelemetry::max_capacity)
+        .def_readonly("dropped_count", &StreamTelemetry::dropped_count)
+        .def_readonly("policy", &StreamTelemetry::policy)
+        .def("PolicyString", &StreamTelemetry::PolicyString)
+        .def("__repr__", [](const StreamTelemetry& s) {
+            return "<StreamTelemetry: " + s.stream_name + " size=" +
+                   std::to_string(s.current_size) + "/" + std::to_string(s.max_capacity) +
+                   " dropped=" + std::to_string(s.dropped_count) + ">";
+        });
+
+    py::class_<GraphTelemetry>(m, "GraphTelemetry")
+        .def_readonly("nodes", &GraphTelemetry::nodes)
+        .def_readonly("streams", &GraphTelemetry::streams)
+        .def_readonly("total_node_executions", &GraphTelemetry::total_node_executions)
+        .def_readonly("is_open", &GraphTelemetry::is_open)
+        .def_readonly("is_running", &GraphTelemetry::is_running)
+        .def("__repr__", [](const GraphTelemetry& g) {
+            return "<GraphTelemetry: " + std::to_string(g.nodes.size()) + " nodes, " +
+                   std::to_string(g.streams.size()) + " streams, total_executions=" +
+                   std::to_string(g.total_node_executions) + ">";
+        });
+
+    // ---------------------------------------------------------
+    // GraphExportOptions & GraphExporter
+    // ---------------------------------------------------------
+    py::class_<GraphExportOptions>(m, "GraphExportOptions")
+        .def(py::init<>())
+        .def_readwrite("include_telemetry", &GraphExportOptions::include_telemetry)
+        .def_readwrite("include_side_packets", &GraphExportOptions::include_side_packets)
+        .def_readwrite("include_stream_details", &GraphExportOptions::include_stream_details)
+        .def_readwrite("graph_name", &GraphExportOptions::graph_name)
+        .def_readwrite("rankdir", &GraphExportOptions::rankdir);
+
+    py::class_<GraphExporter>(m, "GraphExporter")
+        .def_static("ToDot", &GraphExporter::ToDot, py::arg("graph"), py::arg("options") = GraphExportOptions{})
+        .def_static("ToMermaid", &GraphExporter::ToMermaid, py::arg("graph"), py::arg("options") = GraphExportOptions{});
+
     // ---------------------------------------------------------
     // CalculatorRegistry (Singleton with private destructor)
     // ---------------------------------------------------------
@@ -89,9 +166,11 @@ void BindGraph(py::module_& m) {
     // GraphNode
     // ---------------------------------------------------------
     py::class_<PyGraphNode>(m, "GraphNode")
-        .def(py::init<std::string, py::object, std::shared_ptr<PyHandler>>(),
-             py::arg("id"), py::arg("calculator"), py::arg("handler") = nullptr)
+        .def(py::init<std::string, py::object, std::shared_ptr<PyHandler>, std::string>(),
+             py::arg("id"), py::arg("calculator"), py::arg("handler") = nullptr, py::arg("calculator_type") = "")
         .def("GetId", &PyGraphNode::GetId)
+        .def("GetCalculatorType", &PyGraphNode::GetCalculatorType)
+        .def("SetCalculatorType", &PyGraphNode::SetCalculatorType, py::arg("type"))
         .def("ConnectInput", &PyGraphNode::ConnectInput, py::arg("tag"), py::arg("stream_name"))
         .def("ConnectOutput", &PyGraphNode::ConnectOutput, py::arg("tag"), py::arg("stream_name"))
         .def("SetSidePacket", &PyGraphNode::SetSidePacket, py::arg("tag"), py::arg("packet"))
@@ -99,7 +178,7 @@ void BindGraph(py::module_& m) {
         .def("GetOutputConnections", &PyGraphNode::GetOutputConnections)
         .def("GetSidePackets", &PyGraphNode::GetSidePackets)
         .def("__repr__", [](const PyGraphNode& n) {
-            return "<GraphNode: id='" + n.GetId() + "'>";
+            return "<GraphNode: id='" + n.GetId() + "' type='" + n.GetCalculatorType() + "'>";
         });
 
     // ---------------------------------------------------------
@@ -139,6 +218,10 @@ void BindGraph(py::module_& m) {
         .def("IsRunning", &Graph::IsRunning)
         .def("NodeCount", &Graph::NodeCount)
         .def("StreamCount", &Graph::StreamCount)
+        .def("GetTelemetry", &Graph::GetTelemetry)
+        .def("ResetTelemetry", &Graph::ResetTelemetry)
+        .def("ToDot", &Graph::ToDot, py::arg("options") = GraphExportOptions{})
+        .def("ToMermaid", &Graph::ToMermaid, py::arg("options") = GraphExportOptions{})
         .def("__repr__", [](const Graph& g) {
             return "<Graph: nodes=" + std::to_string(g.NodeCount()) +
                    ", streams=" + std::to_string(g.StreamCount()) +

@@ -4,9 +4,12 @@
 #include "robotpipe/core/input_stream_handler.hpp"
 #include "robotpipe/core/pass_through_handler.hpp"
 #include "robotpipe/core/status.hpp"
+#include "robotpipe/graph/graph_telemetry.hpp"
 #include <string>
 #include <memory>
 #include <unordered_map>
+#include <chrono>
+#include <mutex>
 
 namespace robotpipe::graph {
 
@@ -14,16 +17,27 @@ class GraphNode {
 public:
     GraphNode(std::string id,
               std::unique_ptr<core::Calculator> calculator,
-              std::unique_ptr<core::InputStreamHandler> handler = nullptr)
+              std::unique_ptr<core::InputStreamHandler> handler = nullptr,
+              std::string calculator_type = "")
         : id_(std::move(id)),
           calculator_(std::move(calculator)),
-          handler_(std::move(handler)) {
+          handler_(std::move(handler)),
+          calculator_type_(std::move(calculator_type)) {
         if (!handler_) {
             handler_ = std::make_unique<core::PassThroughHandler>();
         }
+        telemetry_.node_id = id_;
+        telemetry_.calculator_type = calculator_type_;
     }
 
     [[nodiscard]] const std::string& GetId() const noexcept { return id_; }
+    [[nodiscard]] const std::string& GetCalculatorType() const noexcept { return calculator_type_; }
+    void SetCalculatorType(std::string type) {
+        calculator_type_ = std::move(type);
+        std::lock_guard<std::mutex> lock(telemetry_mutex_);
+        telemetry_.calculator_type = calculator_type_;
+    }
+
     [[nodiscard]] core::Calculator* GetCalculator() const noexcept { return calculator_.get(); }
     [[nodiscard]] core::InputStreamHandler* GetInputStreamHandler() const noexcept { return handler_.get(); }
     [[nodiscard]] const core::CalculatorContract& GetContract() const noexcept { return contract_; }
@@ -116,6 +130,21 @@ public:
         return handler_ && handler_->IsReady();
     }
 
+    [[nodiscard]] NodeTelemetry GetTelemetry() const {
+        std::lock_guard<std::mutex> lock(telemetry_mutex_);
+        return telemetry_;
+    }
+
+    void ResetTelemetry() {
+        std::lock_guard<std::mutex> lock(telemetry_mutex_);
+        telemetry_.execution_count = 0;
+        telemetry_.total_execution_time_ns = 0;
+        telemetry_.last_execution_time_ns = 0;
+        telemetry_.min_execution_time_ns = 0;
+        telemetry_.max_execution_time_ns = 0;
+        telemetry_.last_input_timestamp = core::Timestamp::Unset();
+    }
+
     core::Status Step(const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& stream_queues) {
         if (!IsReady()) {
             return core::Status::Unavailable("Node " + id_ + " is not ready to process.");
@@ -131,10 +160,32 @@ public:
             return status;
         }
 
+        const auto start_time = std::chrono::steady_clock::now();
+
         // Execute cyclic processing
         status = calculator_->Process(&ctx);
+
+        const auto end_time = std::chrono::steady_clock::now();
+        const auto duration_ns = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
+
         if (!status.ok()) {
             return status;
+        }
+
+        // Record telemetry
+        {
+            std::lock_guard<std::mutex> lock(telemetry_mutex_);
+            ++telemetry_.execution_count;
+            telemetry_.total_execution_time_ns += duration_ns;
+            telemetry_.last_execution_time_ns = duration_ns;
+            if (telemetry_.execution_count == 1 || duration_ns < telemetry_.min_execution_time_ns) {
+                telemetry_.min_execution_time_ns = duration_ns;
+            }
+            if (duration_ns > telemetry_.max_execution_time_ns) {
+                telemetry_.max_execution_time_ns = duration_ns;
+            }
+            telemetry_.last_input_timestamp = ctx.InputTimestamp();
         }
 
         // Dispatch produced outputs to downstream stream queues
@@ -168,6 +219,9 @@ private:
     std::unordered_map<std::string, std::string> output_connections_;
     std::unordered_map<std::string, core::Packet> side_packets_;
     bool is_contract_initialized_{false};
+    std::string calculator_type_;
+    mutable std::mutex telemetry_mutex_;
+    NodeTelemetry telemetry_;
 };
 
 } // namespace robotpipe::graph

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "robotpipe/graph/graph_node.hpp"
+#include "robotpipe/graph/graph_exporter.hpp"
 #include "robotpipe/core/packet_queue.hpp"
 #include <string>
 #include <memory>
@@ -170,6 +171,41 @@ public:
         return streams_;
     }
 
+    [[nodiscard]] GraphTelemetry GetTelemetry() const {
+        GraphTelemetry gt;
+        gt.is_open = is_open_;
+        gt.is_running = is_running_;
+
+        for (const auto& node : nodes_) {
+            auto t = node->GetTelemetry();
+            gt.total_node_executions += t.execution_count;
+            gt.nodes[t.node_id] = t;
+        }
+
+        for (const auto& [name, queue] : streams_) {
+            StreamTelemetry st;
+            st.stream_name = name;
+            if (queue) {
+                st.current_size = queue->Size();
+                st.max_capacity = queue->MaxCapacity();
+                st.dropped_count = queue->DroppedCount();
+                st.policy = queue->Policy();
+            }
+            gt.streams[name] = st;
+        }
+
+        return gt;
+    }
+
+    void ResetTelemetry() {
+        for (auto& node : nodes_) {
+            node->ResetTelemetry();
+        }
+    }
+
+    [[nodiscard]] std::string ToDot(const GraphExportOptions& options = {}) const;
+    [[nodiscard]] std::string ToMermaid(const GraphExportOptions& options = {}) const;
+
 private:
     void WorkerLoop() {
         while (is_running_) {
@@ -241,6 +277,18 @@ inline core::Status Graph::Open() {
 
     is_open_ = true;
     return core::Status::Ok();
+}
+
+} // namespace robotpipe::graph
+
+namespace robotpipe::graph {
+
+inline std::string Graph::ToDot(const GraphExportOptions& options) const {
+    return GraphExporter::ToDot(*this, options);
+}
+
+inline std::string Graph::ToMermaid(const GraphExportOptions& options) const {
+    return GraphExporter::ToMermaid(*this, options);
 }
 
 } // namespace robotpipe::graph

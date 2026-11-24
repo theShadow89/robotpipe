@@ -81,7 +81,7 @@ core::Status YamlParser::ParseString(const std::string& yaml_content, Graph& out
                     handler = std::make_unique<core::PassThroughHandler>();
                 }
 
-                auto node = std::make_unique<GraphNode>(node_id, std::move(calc), std::move(handler));
+                auto node = std::make_unique<GraphNode>(node_id, std::move(calc), std::move(handler), calc_name);
 
                 // Inputs
                 if (node_yml["inputs"]) {

@@ -21,6 +21,11 @@ from ._robotpipe import (
     Graph,
     GraphValidator,
     YamlParser,
+    NodeTelemetry,
+    StreamTelemetry,
+    GraphTelemetry,
+    GraphExportOptions,
+    GraphExporter,
 )
 
 __version__ = "0.1.0"
@@ -61,5 +66,10 @@ __all__ = [
     "Graph",
     "GraphValidator",
     "YamlParser",
+    "NodeTelemetry",
+    "StreamTelemetry",
+    "GraphTelemetry",
+    "GraphExportOptions",
+    "GraphExporter",
     "__version__",
 ]
