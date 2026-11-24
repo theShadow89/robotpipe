@@ -7,6 +7,7 @@
 #include "robotpipe/graph/yaml_parser.hpp"
 #include "robotpipe/graph/graph_telemetry.hpp"
 #include "robotpipe/graph/graph_exporter.hpp"
+#include "robotpipe/graph/graph_recorder.hpp"
 
 #include <pybind11/stl.h>
 #include <pybind11/functional.h>
@@ -222,6 +223,8 @@ void BindGraph(py::module_& m) {
         .def("ResetTelemetry", &Graph::ResetTelemetry)
         .def("ToDot", &Graph::ToDot, py::arg("options") = GraphExportOptions{})
         .def("ToMermaid", &Graph::ToMermaid, py::arg("options") = GraphExportOptions{})
+        .def("AttachRecorder", &Graph::AttachRecorder, py::arg("recorder"))
+        .def("DetachRecorder", &Graph::DetachRecorder)
         .def("__repr__", [](const Graph& g) {
             return "<Graph: nodes=" + std::to_string(g.NodeCount()) +
                    ", streams=" + std::to_string(g.StreamCount()) +
@@ -261,6 +264,38 @@ void BindGraph(py::module_& m) {
             }
             return graph;
         }, py::arg("filepath"));
+
+    // ---------------------------------------------------------
+    // Deterministic Record & Replay
+    // ---------------------------------------------------------
+    py::class_<RecordedPacket>(m, "RecordedPacket")
+        .def_readonly("stream_name", &RecordedPacket::stream_name)
+        .def_readonly("packet", &RecordedPacket::packet);
+
+    py::class_<GraphRecorder, std::shared_ptr<GraphRecorder>>(m, "GraphRecorder")
+        .def(py::init<>())
+        .def("Start", &GraphRecorder::Start, py::arg("filepath"))
+        .def("StartInMemory", &GraphRecorder::StartInMemory)
+        .def("Stop", &GraphRecorder::Stop)
+        .def("IsRecording", &GraphRecorder::IsRecording)
+        .def("RecordedCount", &GraphRecorder::RecordedCount)
+        .def("Record", &GraphRecorder::Record, py::arg("stream_name"), py::arg("packet"))
+        .def("GetInMemoryRecords", &GraphRecorder::GetInMemoryRecords)
+        .def("SaveInMemoryToFile", &GraphRecorder::SaveInMemoryToFile, py::arg("filepath"));
+
+    py::class_<GraphReplayer>(m, "GraphReplayer")
+        .def(py::init<>())
+        .def("LoadFromFile", &GraphReplayer::LoadFromFile, py::arg("filepath"))
+        .def("LoadFromMemory", &GraphReplayer::LoadFromMemory, py::arg("records"))
+        .def("SortByTimestamp", &GraphReplayer::SortByTimestamp)
+        .def("RecordCount", &GraphReplayer::RecordCount)
+        .def("GetRecords", &GraphReplayer::GetRecords)
+        .def("HasNext", &GraphReplayer::HasNext)
+        .def("CurrentIndex", &GraphReplayer::CurrentIndex)
+        .def("Reset", &GraphReplayer::Reset)
+        .def("ReplayNext", &GraphReplayer::ReplayNext, py::arg("graph"), py::arg("step_graph") = true)
+        .def("ReplayAllSync", &GraphReplayer::ReplayAllSync, py::arg("graph"))
+        .def("ReplayRealtime", &GraphReplayer::ReplayRealtime, py::arg("graph"), py::arg("speed_multiplier") = 1.0);
 }
 
 } // namespace robotpipe::python

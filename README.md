@@ -290,6 +290,6 @@ TBD
 - [x] Enhanced graph validation (type consistency, dangling port detection)
 - [x] Python bindings (pybind11 wrappers, custom Python calculators, YAML execution)
 - [x] Per-node telemetry & DOT/Mermaid graph export
-- [ ] Deterministic record & replay
+- [x] Deterministic record & replay
 - [ ] Real sensor integration (YOLO + Gazebo simulation)
 - [ ] Subgraph nesting & hierarchical composition

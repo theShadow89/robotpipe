@@ -2,6 +2,7 @@
 
 #include "robotpipe/graph/graph_node.hpp"
 #include "robotpipe/graph/graph_exporter.hpp"
+#include "robotpipe/graph/graph_recorder.hpp"
 #include "robotpipe/core/packet_queue.hpp"
 #include <string>
 #include <memory>
@@ -74,10 +75,28 @@ public:
         }
     }
 
+    void AttachRecorder(std::shared_ptr<GraphRecorder> recorder) {
+        recorder_ = std::move(recorder);
+    }
+
+    void DetachRecorder() {
+        recorder_.reset();
+    }
+
+    [[nodiscard]] std::shared_ptr<GraphRecorder> GetRecorder() const noexcept {
+        return recorder_;
+    }
+
     core::Status PushInput(const std::string& stream_name, core::Packet packet) {
         auto stream = GetStream(stream_name);
         if (!stream) {
             return core::Status::NotFound("Input stream not found: " + stream_name);
+        }
+        if (recorder_ && recorder_->IsRecording()) {
+            auto rec_status = recorder_->Record(stream_name, packet);
+            if (!rec_status.ok()) {
+                return rec_status;
+            }
         }
         return stream->Push(std::move(packet));
     }
@@ -233,6 +252,7 @@ private:
     std::unordered_map<std::string, size_t> node_indices_;
     std::vector<std::unique_ptr<GraphNode>> nodes_;
     std::vector<std::thread> workers_;
+    std::shared_ptr<GraphRecorder> recorder_;
 };
 
 } // namespace robotpipe::graph

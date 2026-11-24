@@ -26,6 +26,9 @@ from ._robotpipe import (
     GraphTelemetry,
     GraphExportOptions,
     GraphExporter,
+    RecordedPacket,
+    GraphRecorder,
+    GraphReplayer,
 )
 
 __version__ = "0.1.0"
@@ -71,5 +74,8 @@ __all__ = [
     "GraphTelemetry",
     "GraphExportOptions",
     "GraphExporter",
+    "RecordedPacket",
+    "GraphRecorder",
+    "GraphReplayer",
     "__version__",
 ]

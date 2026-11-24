@@ -7,6 +7,8 @@ add_library(robotpipe_graph
     src/calculator_registry.cpp
     src/yaml_parser.cpp
     src/graph_exporter.cpp
+    src/packet_codec.cpp
+    src/graph_recorder.cpp
 )
 
 target_include_directories(robotpipe_graph
