@@ -291,5 +291,5 @@ TBD
 - [x] Python bindings (pybind11 wrappers, custom Python calculators, YAML execution)
 - [x] Per-node telemetry & DOT/Mermaid graph export
 - [x] Deterministic record & replay
-- [ ] Real sensor integration (YOLO + Gazebo simulation)
+- [x] Real sensor integration (YOLO + Gazebo simulation)
 - [ ] Subgraph nesting & hierarchical composition

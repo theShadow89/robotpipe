@@ -5,9 +5,12 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc dnn)
 
 add_library(robotpipe_skills
     src/register_skills.cpp
+    src/yolo_detector_calculator.cpp
 )
 
 target_include_directories(robotpipe_skills
@@ -22,11 +25,22 @@ target_link_libraries(robotpipe_skills
         robotpipe_graph
         robotpipe_ros
         rclcpp::rclcpp
+        cv_bridge::cv_bridge
+        ${OpenCV_LIBRARIES}
         ${geometry_msgs_TARGETS}
         ${sensor_msgs_TARGETS}
 )
 
 target_compile_features(robotpipe_skills PUBLIC cxx_std_20)
+
+add_executable(visual_servoing_node
+    src/visual_servoing_node.cpp
+)
+
+target_link_libraries(visual_servoing_node
+    PRIVATE
+        robotpipe_skills
+)
 
 if(ROBOTPIPE_BUILD_TESTS)
     add_subdirectory(tests)

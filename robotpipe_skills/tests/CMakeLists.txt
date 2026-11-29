@@ -24,3 +24,16 @@ target_link_libraries(test_benchmark
 
 add_test(NAME benchmark_test COMMAND test_benchmark)
 gtest_discover_tests(test_benchmark)
+
+add_executable(test_real_sensor_integration
+    test_real_sensor_integration.cpp
+)
+
+target_link_libraries(test_real_sensor_integration
+    PRIVATE
+        robotpipe_skills
+        GTest::gtest_main
+)
+
+add_test(NAME real_sensor_integration_test COMMAND test_real_sensor_integration)
+gtest_discover_tests(test_real_sensor_integration)

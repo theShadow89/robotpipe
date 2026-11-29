@@ -16,27 +16,47 @@ public:
         auto s2 = contract->AddOutput<geometry_msgs::msg::PoseStamped>("TARGET_POSE");
         if (!s2.ok()) return s2;
 
+        auto s3 = contract->AddSidePacket<double>("FX", true);
+        if (!s3.ok()) return s3;
+        auto s4 = contract->AddSidePacket<double>("FY", true);
+        if (!s4.ok()) return s4;
+        auto s5 = contract->AddSidePacket<double>("CX", true);
+        if (!s5.ok()) return s5;
+        auto s6 = contract->AddSidePacket<double>("CY", true);
+        if (!s6.ok()) return s6;
+        auto s7 = contract->AddSidePacket<double>("REAL_OBJECT_WIDTH", true);
+        if (!s7.ok()) return s7;
+        auto s8 = contract->AddSidePacket<std::string>("FRAME_ID", true);
+        if (!s8.ok()) return s8;
+
+        return core::Status::Ok();
+    }
+
+    core::Status Open(core::CalculatorContext* ctx) override {
+        if (ctx->HasSidePacket("FX")) fx_ = ctx->SidePacket("FX").Get<double>();
+        if (ctx->HasSidePacket("FY")) fy_ = ctx->SidePacket("FY").Get<double>();
+        if (ctx->HasSidePacket("CX")) cx_ = ctx->SidePacket("CX").Get<double>();
+        if (ctx->HasSidePacket("CY")) cy_ = ctx->SidePacket("CY").Get<double>();
+        if (ctx->HasSidePacket("REAL_OBJECT_WIDTH")) {
+            real_object_width_ = ctx->SidePacket("REAL_OBJECT_WIDTH").Get<double>();
+        }
+        if (ctx->HasSidePacket("FRAME_ID")) {
+            frame_id_ = ctx->SidePacket("FRAME_ID").Get<std::string>();
+        }
         return core::Status::Ok();
     }
 
     core::Status Process(core::CalculatorContext* ctx) override {
         const auto& box = ctx->Input("BOXES").Get<BoundingBox>();
 
-        // Pinhole camera intrinsic parameters (e.g. 640x480)
-        constexpr double fx = 525.0;
-        constexpr double fy = 525.0;
-        constexpr double cx = 320.0;
-        constexpr double cy = 240.0;
-        constexpr double real_object_width = 0.15; // 15 cm
-
         // Depth Z estimation: Z = (fx * real_width) / box.width
-        double z = (fx * real_object_width) / std::max(1.0, box.width);
-        double x = ((box.x - cx) * z) / fx;
-        double y = ((box.y - cy) * z) / fy;
+        double z = (fx_ * real_object_width_) / std::max(1.0, box.width);
+        double x = ((box.x - cx_) * z) / fx_;
+        double y = ((box.y - cy_) * z) / fy_;
 
         geometry_msgs::msg::PoseStamped pose;
         pose.header.stamp = ros::ToRosTimeMsg(ctx->InputTimestamp());
-        pose.header.frame_id = "camera_optical_frame";
+        pose.header.frame_id = frame_id_;
         pose.pose.position.x = x;
         pose.pose.position.y = y;
         pose.pose.position.z = z;
@@ -44,6 +64,14 @@ public:
 
         return ctx->Output("TARGET_POSE", core::Packet::MakeCopy(pose, ctx->InputTimestamp()));
     }
+
+private:
+    double fx_{525.0};
+    double fy_{525.0};
+    double cx_{320.0};
+    double cy_{240.0};
+    double real_object_width_{0.15}; // 15 cm
+    std::string frame_id_{"camera_optical_frame"};
 };
 
 } // namespace robotpipe::skills

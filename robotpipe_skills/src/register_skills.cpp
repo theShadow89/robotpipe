@@ -3,6 +3,7 @@
 #include "robotpipe/skills/object_detector_calculator.hpp"
 #include "robotpipe/skills/pose_estimator_calculator.hpp"
 #include "robotpipe/skills/visual_servoing_calculator.hpp"
+#include "robotpipe/skills/yolo_detector_calculator.hpp"
 
 namespace robotpipe::skills {
 
@@ -24,6 +25,12 @@ void RegisterBuiltinSkills() {
             "VisualServoingCalculator",
             []() -> std::unique_ptr<core::Calculator> {
                 return std::make_unique<VisualServoingCalculator>();
+            });
+
+        graph::CalculatorRegistry::Instance().Register(
+            "YoloDetectorCalculator",
+            []() -> std::unique_ptr<core::Calculator> {
+                return std::make_unique<YoloDetectorCalculator>();
             });
 
         return true;
