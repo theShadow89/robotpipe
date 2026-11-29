@@ -37,3 +37,16 @@ target_link_libraries(test_real_sensor_integration
 
 add_test(NAME real_sensor_integration_test COMMAND test_real_sensor_integration)
 gtest_discover_tests(test_real_sensor_integration)
+
+add_executable(test_gesture_robot_control
+    test_gesture_robot_control.cpp
+)
+
+target_link_libraries(test_gesture_robot_control
+    PRIVATE
+        robotpipe_skills
+        GTest::gtest_main
+)
+
+add_test(NAME gesture_robot_control_test COMMAND test_gesture_robot_control)
+gtest_discover_tests(test_gesture_robot_control)

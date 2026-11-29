@@ -11,6 +11,7 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc dnn)
 add_library(robotpipe_skills
     src/register_skills.cpp
     src/yolo_detector_calculator.cpp
+    src/hand_gesture_detector_calculator.cpp
 )
 
 target_include_directories(robotpipe_skills

@@ -1,0 +1,80 @@
+skill_name: "GestureControlledRobotSkill"
+version: "1.0.0"
+
+subgraphs:
+  hand_perception:
+    inputs:
+      IMAGE: "cam_in"
+    outputs:
+      GESTURE: "gesture_out"
+    streams:
+      - name: "cam_in"
+        capacity: 10
+        policy: "DropOldest"
+      - name: "gesture_out"
+        capacity: 10
+        policy: "DropOldest"
+    nodes:
+      - id: "gesture_detector"
+        calculator: "HandGestureDetectorCalculator"
+        inputs:
+          IMAGE: "cam_in"
+        outputs:
+          GESTURE: "gesture_out"
+        side_packets:
+          MIN_AREA: 1200.0
+          SEGMENTATION_MODE: "dark"
+        sync_policy: "PassThrough"
+
+  motion_controller:
+    inputs:
+      GESTURE: "gesture_in"
+    outputs:
+      CMD_VEL: "cmd_out"
+    streams:
+      - name: "gesture_in"
+        capacity: 10
+        policy: "DropOldest"
+      - name: "cmd_out"
+        capacity: 10
+        policy: "DropOldest"
+    nodes:
+      - id: "gesture_mapper"
+        calculator: "GestureToTwistCalculator"
+        inputs:
+          GESTURE: "gesture_in"
+        outputs:
+          CMD_VEL: "cmd_out"
+        side_packets:
+          LINEAR_SPEED: 0.4
+          ANGULAR_SPEED: 1.0
+          MIN_CONFIDENCE: 0.5
+        sync_policy: "PassThrough"
+
+streams:
+  - name: "camera_frames"
+    capacity: 20
+    policy: "DropOldest"
+  - name: "detected_gestures"
+    capacity: 20
+    policy: "DropOldest"
+  - name: "robot_cmd_vel"
+    capacity: 20
+    policy: "DropOldest"
+
+nodes:
+  - id: "perception_stage"
+    subgraph: "hand_perception"
+    inputs:
+      IMAGE: "camera_frames"
+    outputs:
+      GESTURE: "detected_gestures"
+    sync_policy: "PassThrough"
+
+  - id: "control_stage"
+    subgraph: "motion_controller"
+    inputs:
+      GESTURE: "detected_gestures"
+    outputs:
+      CMD_VEL: "robot_cmd_vel"
+    sync_policy: "PassThrough"
