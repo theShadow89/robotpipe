@@ -80,6 +80,106 @@ Vedi [`robotpipe_skills/config/visual_inertial_fusion.yaml`](../robotpipe_skills
 
 ---
 
+## 3B. Creare una Pipeline via Codice (C++20 e Python)
+
+Oltre al formato dichiarativo YAML, puoi costruire qualsiasi grafo **interamente via codice** usando [`Graph`](../robotpipe_graph/include/robotpipe/graph/graph.hpp), [`GraphNode`](../robotpipe_graph/include/robotpipe/graph/graph_node.hpp) e gli handler di sincronizzazione.
+
+### In C++20
+
+```cpp
+#include "robotpipe/graph/graph.hpp"
+#include "robotpipe/core/approximate_time_sync_handler.hpp"
+#include "robotpipe/skills/yolo_detector_calculator.hpp"
+#include "robotpipe/skills/pose_estimator_calculator.hpp"
+#include "robotpipe/skills/visual_inertial_fusion_calculator.hpp"
+
+using namespace robotpipe::core;
+using namespace robotpipe::graph;
+using namespace robotpipe::skills;
+
+Graph graph;
+
+// 1. Dichiara gli stream
+graph.AddStream("camera_frames", 30, OverflowPolicy::kDropOldest);
+graph.AddStream("imu_data", 100, OverflowPolicy::kDropOldest);
+graph.AddStream("boxes", 30, OverflowPolicy::kDropOldest);
+graph.AddStream("cam_poses", 30, OverflowPolicy::kDropOldest);
+graph.AddStream("stabilized_poses", 30, OverflowPolicy::kDropOldest);
+
+// 2. Crea e configura i nodi
+auto detector = std::make_unique<GraphNode>(
+    "detector",
+    std::make_unique<YoloDetectorCalculator>(),
+    nullptr, // default: PassThroughHandler
+    "YoloDetectorCalculator");
+detector->ConnectInput("IMAGE", "camera_frames");
+detector->ConnectOutput("BOXES", "boxes");
+detector->SetSidePacket("TARGET_COLOR", Packet::Make<std::string>(Timestamp::Min(), "red"));
+
+auto pose = std::make_unique<GraphNode>(
+    "pose", std::make_unique<PoseEstimatorCalculator>(), nullptr, "PoseEstimatorCalculator");
+pose->ConnectInput("BOXES", "boxes");
+pose->ConnectOutput("TARGET_POSE", "cam_poses");
+
+auto fusion = std::make_unique<GraphNode>(
+    "imu_fusion",
+    std::make_unique<VisualInertialFusionCalculator>(),
+    std::make_unique<ApproximateTimeSyncHandler>(ApproximateTimeSyncHandler::FromMilliseconds(20)),
+    "VisualInertialFusionCalculator");
+fusion->ConnectInput("TARGET_POSE", "cam_poses");
+fusion->ConnectInput("IMU", "imu_data");
+fusion->ConnectOutput("STABILIZED_POSE", "stabilized_poses");
+
+// 3. Aggiungi al grafo e avvia i worker asincroni
+graph.AddNode(std::move(detector));
+graph.AddNode(std::move(pose));
+graph.AddNode(std::move(fusion));
+graph.Start(2);
+```
+
+Puoi anche comporre sottografi programmaticamente con [`SubgraphCalculator`](../robotpipe_graph/include/robotpipe/graph/subgraph_calculator.hpp):
+
+```cpp
+auto sub_calc = std::make_unique<SubgraphCalculator>(
+    child_graph,
+    std::unordered_map<std::string, std::string>{{"SUB_IN", "child_in"}},
+    std::unordered_map<std::string, std::string>{{"SUB_OUT", "child_out"}},
+    "MySubgraph");
+auto sub_node = std::make_unique<GraphNode>("sub_stage", std::move(sub_calc));
+sub_node->ConnectInput("SUB_IN", "parent_in");
+sub_node->ConnectOutput("SUB_OUT", "parent_out");
+parent_graph.AddNode(std::move(sub_node));
+```
+
+### In Python (`robotpipe`)
+
+```python
+import robotpipe as rp
+
+g = rp.Graph()
+g.AddStream("in_stream", 10, rp.OverflowPolicy.DropOldest)
+g.AddStream("out_stream", 10, rp.OverflowPolicy.DropOldest)
+
+node = rp.GraphNode("my_node", MyCustomCalculator(), rp.PassThroughHandler(), "MyCustomCalculator")
+node.ConnectInput("IN", "in_stream")
+node.ConnectOutput("OUT", "out_stream")
+g.AddNode(node)
+
+# Oppure per annidare un sottografo:
+# g.AddSubgraphNode("sub", child_graph, {"X": "s_in"}, {"Y": "s_out"}, {"X": "in_stream"}, {"Y": "out_stream"})
+
+g.Open()
+g.PushInput("in_stream", rp.Packet.MakeInt(42, rp.Timestamp.FromMilliseconds(10)))
+while g.Step():
+    pass
+ok, pkt = g.PopOutput("out_stream", 50)
+```
+
+> [!NOTE]
+> Anche con [`SkillRunnerNode`](../robotpipe_ros/include/robotpipe/ros/skill_runner_node.hpp) in ROS 2 puoi popolare `runner->GetGraph()` direttamente via codice (o usare `SetInlineYaml(...)`) prima di chiamare `configure()` e `activate()`.
+
+---
+
 ## 4. Composizione Gerarchica con Subgraph
 
 Per mantenere le pipeline modulari e riutilizzabili, puoi incapsulare interi grafi come nodi `SubgraphCalculator` in due modi:
