@@ -6,6 +6,7 @@
 #include "robotpipe/skills/yolo_detector_calculator.hpp"
 #include "robotpipe/skills/hand_gesture_detector_calculator.hpp"
 #include "robotpipe/skills/gesture_to_twist_calculator.hpp"
+#include "robotpipe/skills/visual_inertial_fusion_calculator.hpp"
 
 namespace robotpipe::skills {
 
@@ -45,6 +46,12 @@ void RegisterBuiltinSkills() {
             "GestureToTwistCalculator",
             []() -> std::unique_ptr<core::Calculator> {
                 return std::make_unique<GestureToTwistCalculator>();
+            });
+
+        graph::CalculatorRegistry::Instance().Register(
+            "VisualInertialFusionCalculator",
+            []() -> std::unique_ptr<core::Calculator> {
+                return std::make_unique<VisualInertialFusionCalculator>();
             });
 
         return true;

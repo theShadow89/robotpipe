@@ -163,6 +163,8 @@ Open the project in VS Code and select **"Reopen in Container"** when prompted. 
 
 ## 📝 Defining a Skill (YAML)
 
+> 📖 **New!** See the complete [**Pipeline Creation Guide**](docs/PIPELINE_GUIDE.md) for sync policies, subgraphs, feedback loops, custom calculators (C++/Python), ROS 2 wiring, and Record & Replay.
+
 Skills are defined declaratively in YAML. Here's the included Visual Servoing pilot:
 
 ```yaml

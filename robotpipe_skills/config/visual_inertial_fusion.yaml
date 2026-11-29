@@ -1,0 +1,81 @@
+skill_name: "VisualInertialServoingSkill"
+version: "1.0.0"
+
+streams:
+  - name: "camera_frames"
+    capacity: 30
+    policy: "DropOldest"
+  - name: "imu_data"
+    capacity: 100
+    policy: "DropOldest"
+  - name: "object_boxes"
+    capacity: 30
+    policy: "DropOldest"
+  - name: "camera_poses"
+    capacity: 30
+    policy: "DropOldest"
+  - name: "stabilized_poses"
+    capacity: 30
+    policy: "DropOldest"
+  - name: "tilt_angles"
+    capacity: 30
+    policy: "DropOldest"
+  - name: "robot_cmd_vel"
+    capacity: 30
+    policy: "DropOldest"
+  - name: "telemetry_error"
+    capacity: 30
+    policy: "DropOldest"
+
+nodes:
+  - id: "detector"
+    calculator: "YoloDetectorCalculator"
+    inputs:
+      IMAGE: "camera_frames"
+    outputs:
+      BOXES: "object_boxes"
+    side_packets:
+      BACKEND: "color_blob"
+      TARGET_LABEL: "target_cylinder"
+      TARGET_COLOR: "red"
+    sync_policy: "PassThrough"
+
+  - id: "pose_estimator"
+    calculator: "PoseEstimatorCalculator"
+    inputs:
+      BOXES: "object_boxes"
+    outputs:
+      TARGET_POSE: "camera_poses"
+    side_packets:
+      FX: 525.0
+      FY: 525.0
+      CX: 320.0
+      CY: 240.0
+      REAL_OBJECT_WIDTH: 0.30
+    sync_policy: "PassThrough"
+
+  - id: "imu_fusion"
+    calculator: "VisualInertialFusionCalculator"
+    inputs:
+      TARGET_POSE: "camera_poses"
+      IMU: "imu_data"
+    outputs:
+      STABILIZED_POSE: "stabilized_poses"
+      TILT_ANGLE_RAD: "tilt_angles"
+    side_packets:
+      WORLD_FRAME_ID: "world_stabilized"
+    sync_policy: "ApproximateTimeSync"
+    slop_ms: 20
+
+  - id: "visual_servoing"
+    calculator: "VisualServoingCalculator"
+    inputs:
+      TARGET_POSE: "stabilized_poses"
+    outputs:
+      CMD_VEL: "robot_cmd_vel"
+      ERROR_DIST: "telemetry_error"
+    side_packets:
+      DESIRED_DISTANCE: 0.8
+      KP_LINEAR: 1.0
+      KP_ANGULAR: 1.5
+    sync_policy: "PassThrough"

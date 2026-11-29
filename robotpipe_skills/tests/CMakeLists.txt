@@ -50,3 +50,16 @@ target_link_libraries(test_gesture_robot_control
 
 add_test(NAME gesture_robot_control_test COMMAND test_gesture_robot_control)
 gtest_discover_tests(test_gesture_robot_control)
+
+add_executable(test_visual_inertial_fusion
+    test_visual_inertial_fusion.cpp
+)
+
+target_link_libraries(test_visual_inertial_fusion
+    PRIVATE
+        robotpipe_skills
+        GTest::gtest_main
+)
+
+add_test(NAME visual_inertial_fusion_test COMMAND test_visual_inertial_fusion)
+gtest_discover_tests(test_visual_inertial_fusion)
