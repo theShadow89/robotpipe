@@ -9,6 +9,7 @@ add_library(robotpipe_graph
     src/graph_exporter.cpp
     src/packet_codec.cpp
     src/graph_recorder.cpp
+    src/subgraph_calculator.cpp
 )
 
 target_include_directories(robotpipe_graph

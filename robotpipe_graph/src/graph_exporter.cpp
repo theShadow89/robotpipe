@@ -1,5 +1,6 @@
 #include "robotpipe/graph/graph_exporter.hpp"
 #include "robotpipe/graph/graph.hpp"
+#include "robotpipe/graph/subgraph_calculator.hpp"
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
@@ -79,9 +80,11 @@ std::string GraphExporter::ToDot(const Graph& graph, const GraphExportOptions& o
             }
         }
 
+        bool is_subgraph = dynamic_cast<const SubgraphCalculator*>(node->GetCalculator()) != nullptr;
         oss << "    \"node_" << EscapeLabel(id) << "\" [shape=box, style=\"filled,rounded\", "
-            << "fillcolor=\"#EEF2FF\", color=\"#4F46E5\", label=\""
-            << EscapeLabel(label.str()) << "\"];\n";
+            << (is_subgraph ? "peripheries=2, fillcolor=\"#F5F3FF\", color=\"#7C3AED\""
+                            : "fillcolor=\"#EEF2FF\", color=\"#4F46E5\"")
+            << ", label=\"" << EscapeLabel(label.str()) << "\"];\n";
     }
     oss << "\n";
 
@@ -171,7 +174,12 @@ std::string GraphExporter::ToMermaid(const Graph& graph, const GraphExportOption
             }
         }
 
-        oss << "        " << safe_id << "[\"" << label.str() << "\"]\n";
+        bool is_subgraph = dynamic_cast<const SubgraphCalculator*>(node->GetCalculator()) != nullptr;
+        if (is_subgraph) {
+            oss << "        " << safe_id << "[[\"" << label.str() << "\"]]\n";
+        } else {
+            oss << "        " << safe_id << "[\"" << label.str() << "\"]\n";
+        }
     }
     oss << "    end\n\n";
 

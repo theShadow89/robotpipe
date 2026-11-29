@@ -8,6 +8,7 @@
 #include "robotpipe/graph/graph_telemetry.hpp"
 #include "robotpipe/graph/graph_exporter.hpp"
 #include "robotpipe/graph/graph_recorder.hpp"
+#include "robotpipe/graph/subgraph_calculator.hpp"
 
 #include <pybind11/stl.h>
 #include <pybind11/functional.h>
@@ -185,7 +186,7 @@ void BindGraph(py::module_& m) {
     // ---------------------------------------------------------
     // Graph
     // ---------------------------------------------------------
-    py::class_<Graph>(m, "Graph")
+    py::class_<Graph, std::shared_ptr<Graph>>(m, "Graph")
         .def(py::init<>())
         .def("AddStream", &Graph::AddStream,
              py::arg("stream_name"),
@@ -197,6 +198,36 @@ void BindGraph(py::module_& m) {
         .def("AddNode", [](Graph& g, const PyGraphNode& py_node) {
             return g.AddNode(py_node.Build());
         }, py::arg("node"))
+        .def("AddSubgraphNode", [](Graph& g,
+                                     const std::string& id,
+                                     std::shared_ptr<Graph> subgraph,
+                                     const std::unordered_map<std::string, std::string>& input_map,
+                                     const std::unordered_map<std::string, std::string>& output_map,
+                                     const std::unordered_map<std::string, std::string>& parent_inputs,
+                                     const std::unordered_map<std::string, std::string>& parent_outputs,
+                                     std::shared_ptr<PyHandler> handler,
+                                     const std::string& subgraph_name) {
+            auto calc = std::make_unique<SubgraphCalculator>(
+                std::move(subgraph), input_map, output_map, subgraph_name);
+            auto cpp_handler = handler ? handler->CreateHandler() : std::make_unique<PassThroughHandler>();
+            auto node = std::make_unique<GraphNode>(
+                id, std::move(calc), std::move(cpp_handler), "Subgraph(" + subgraph_name + ")");
+            for (const auto& [tag, stream] : parent_inputs) {
+                node->ConnectInput(tag, stream);
+            }
+            for (const auto& [tag, stream] : parent_outputs) {
+                node->ConnectOutput(tag, stream);
+            }
+            return g.AddNode(std::move(node));
+        },
+        py::arg("id"),
+        py::arg("subgraph"),
+        py::arg("input_map"),
+        py::arg("output_map"),
+        py::arg("parent_inputs"),
+        py::arg("parent_outputs"),
+        py::arg("handler") = nullptr,
+        py::arg("subgraph_name") = "subgraph")
         .def("SetSidePacket", &Graph::SetSidePacket,
              py::arg("node_id"), py::arg("tag"), py::arg("packet"))
         .def("SetGlobalSidePacket", &Graph::SetGlobalSidePacket,
@@ -249,7 +280,7 @@ void BindGraph(py::module_& m) {
         .def_static("ParseFile", &YamlParser::ParseFile,
                     py::arg("filepath"), py::arg("out_graph"))
         .def_static("Parse", [](const std::string& yaml_content) {
-            auto graph = std::make_unique<Graph>();
+            auto graph = std::make_shared<Graph>();
             auto status = YamlParser::ParseString(yaml_content, *graph);
             if (!status.ok()) {
                 throw std::runtime_error("YamlParser failed: " + status.ToString());
@@ -257,7 +288,7 @@ void BindGraph(py::module_& m) {
             return graph;
         }, py::arg("yaml_content"))
         .def_static("ParseFromFile", [](const std::string& filepath) {
-            auto graph = std::make_unique<Graph>();
+            auto graph = std::make_shared<Graph>();
             auto status = YamlParser::ParseFile(filepath, *graph);
             if (!status.ok()) {
                 throw std::runtime_error("YamlParser failed: " + status.ToString());

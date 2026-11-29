@@ -292,4 +292,4 @@ TBD
 - [x] Per-node telemetry & DOT/Mermaid graph export
 - [x] Deterministic record & replay
 - [x] Real sensor integration (YOLO + Gazebo simulation)
-- [ ] Subgraph nesting & hierarchical composition
+- [x] Subgraph nesting & hierarchical composition
