@@ -354,10 +354,10 @@ node->activate();
 - **Record & Replay deterministico**:
   ```cpp
   auto recorder = std::make_shared<robotpipe::graph::GraphRecorder>();
-  recorder->StartFileRecording("/tmp/session.rprec");
-  graph.AttachRecorder(recorder);
+  recorder->Start("/tmp/session.rprec");
+  graph.AttachRecorder(recorder, {"detected_gestures"});
   // ... esecuzione ...
-  recorder->StopRecording();
+  recorder->Stop();
 
   robotpipe::graph::GraphReplayer replayer;
   replayer.LoadFromFile("/tmp/session.rprec");

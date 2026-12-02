@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 
 namespace robotpipe::core {
 
@@ -53,10 +54,30 @@ public:
             }
         }
 
+        OnPushCallback cb_copy;
+        Packet pkt_copy;
+        {
+            std::lock_guard<std::mutex> cb_lock(cb_mutex_);
+            if (on_push_) {
+                cb_copy = on_push_;
+                pkt_copy = packet;
+            }
+        }
+
         queue_.push_back(std::move(packet));
         lock.unlock();
         cv_not_empty_.notify_one();
+        if (cb_copy) {
+            cb_copy(pkt_copy);
+        }
         return Status::Ok();
+    }
+
+    using OnPushCallback = std::function<void(const Packet&)>;
+
+    void SetOnPushCallback(OnPushCallback cb) {
+        std::lock_guard<std::mutex> lock(cb_mutex_);
+        on_push_ = std::move(cb);
     }
 
     // Non-blocking pop
@@ -183,6 +204,9 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_not_empty_;
     std::condition_variable cv_not_full_;
+
+    mutable std::mutex cb_mutex_;
+    OnPushCallback on_push_;
 };
 
 } // namespace robotpipe::core

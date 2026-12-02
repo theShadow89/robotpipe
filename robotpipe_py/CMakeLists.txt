@@ -17,7 +17,14 @@ set_target_properties(_robotpipe PROPERTIES
     OUTPUT_NAME "_robotpipe"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/robotpipe"
     BUILD_RPATH "${CMAKE_BINARY_DIR}/robotpipe_core;${CMAKE_BINARY_DIR}/robotpipe_graph"
-    INSTALL_RPATH "$ORIGIN/../../lib;$ORIGIN"
+    INSTALL_RPATH "$ORIGIN/../../..;$ORIGIN"
+)
+
+install(TARGETS _robotpipe
+    LIBRARY DESTINATION lib/python3/dist-packages/robotpipe
+)
+install(DIRECTORY python/robotpipe/
+    DESTINATION lib/python3/dist-packages/robotpipe
 )
 
 # Copy python package files to build directory so import robotpipe works directly from build dir

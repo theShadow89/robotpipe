@@ -254,7 +254,9 @@ void BindGraph(py::module_& m) {
         .def("ResetTelemetry", &Graph::ResetTelemetry)
         .def("ToDot", &Graph::ToDot, py::arg("options") = GraphExportOptions{})
         .def("ToMermaid", &Graph::ToMermaid, py::arg("options") = GraphExportOptions{})
-        .def("AttachRecorder", &Graph::AttachRecorder, py::arg("recorder"))
+        .def("AttachRecorder", &Graph::AttachRecorder,
+             py::arg("recorder"),
+             py::arg("tap_streams") = std::vector<std::string>{})
         .def("DetachRecorder", &Graph::DetachRecorder)
         .def("__repr__", [](const Graph& g) {
             return "<Graph: nodes=" + std::to_string(g.NodeCount()) +

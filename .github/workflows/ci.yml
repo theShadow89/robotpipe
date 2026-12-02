@@ -1,0 +1,42 @@
+name: RobotPipe CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends \
+            cmake ninja-build python3-pip python3-pytest pybind11-dev \
+            libyaml-cpp-dev libopencv-dev \
+            ros-jazzy-cv-bridge ros-jazzy-sensor-msgs ros-jazzy-geometry-msgs
+
+      - name: Build and run CTest + pytest
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          mkdir -p build && cd build
+          cmake -G Ninja -DROBOTPIPE_BUILD_TESTS=ON ..
+          ninja
+          ctest --output-on-failure
+
+      - name: Verify CMake install layout
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cmake --install build --prefix /tmp/robotpipe_install
+          test -f /tmp/robotpipe_install/lib/librobotpipe_core.a
+          test -f /tmp/robotpipe_install/lib/librobotpipe_graph.a
+          test -f /tmp/robotpipe_install/lib/robotpipe/gesture_control_node
+          test -f /tmp/robotpipe_install/lib/robotpipe/visual_servoing_node
+          test -f /tmp/robotpipe_install/share/robotpipe_skills/config/gesture_robot_control.yaml

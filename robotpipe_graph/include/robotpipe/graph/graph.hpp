@@ -11,6 +11,7 @@
 #include <thread>
 #include <atomic>
 #include <chrono>
+#include <unordered_set>
 
 namespace robotpipe::graph {
 
@@ -75,11 +76,33 @@ public:
         }
     }
 
-    void AttachRecorder(std::shared_ptr<GraphRecorder> recorder) {
+    void AttachRecorder(std::shared_ptr<GraphRecorder> recorder,
+                        const std::vector<std::string>& tap_streams = {}) {
+        DetachRecorder();
         recorder_ = std::move(recorder);
+        if (!recorder_ || tap_streams.empty()) {
+            return;
+        }
+        for (const auto& stream_name : tap_streams) {
+            auto stream = GetStream(stream_name);
+            if (!stream) continue;
+            tapped_streams_.insert(stream_name);
+            auto rec = recorder_;
+            stream->SetOnPushCallback([rec, stream_name](const core::Packet& pkt) {
+                if (rec && rec->IsRecording()) {
+                    rec->Record(stream_name, pkt);
+                }
+            });
+        }
     }
 
     void DetachRecorder() {
+        for (const auto& stream_name : tapped_streams_) {
+            if (auto stream = GetStream(stream_name)) {
+                stream->SetOnPushCallback(nullptr);
+            }
+        }
+        tapped_streams_.clear();
         recorder_.reset();
     }
 
@@ -92,7 +115,7 @@ public:
         if (!stream) {
             return core::Status::NotFound("Input stream not found: " + stream_name);
         }
-        if (recorder_ && recorder_->IsRecording()) {
+        if (recorder_ && recorder_->IsRecording() && !tapped_streams_.contains(stream_name)) {
             auto rec_status = recorder_->Record(stream_name, packet);
             if (!rec_status.ok()) {
                 return rec_status;
@@ -253,6 +276,7 @@ private:
     std::vector<std::unique_ptr<GraphNode>> nodes_;
     std::vector<std::thread> workers_;
     std::shared_ptr<GraphRecorder> recorder_;
+    std::unordered_set<std::string> tapped_streams_;
 };
 
 } // namespace robotpipe::graph

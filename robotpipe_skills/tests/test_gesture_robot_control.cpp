@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "robotpipe/graph/graph.hpp"
+#include "robotpipe/graph/graph_recorder.hpp"
 #include "robotpipe/graph/yaml_parser.hpp"
 #include "robotpipe/ros/skill_runner_node.hpp"
 #include "robotpipe/skills/hand_gesture.hpp"
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -242,4 +244,90 @@ TEST(GestureRobotControlTest, HierarchicalRosGestureRobotNavigation) {
     runner->deactivate();
     runner->cleanup();
     rclcpp::shutdown();
+}
+
+TEST(GestureRobotControlTest, RosCameraTopicRecordsGesturesAndReplaysControl) {
+    RegisterBuiltinSkills();
+
+    if (!rclcpp::ok()) {
+        rclcpp::init(0, nullptr);
+    }
+
+    const std::filesystem::path rec_path =
+        std::filesystem::temp_directory_path() / "robotpipe_recorded_gestures.rprec";
+    std::filesystem::remove(rec_path);
+
+    auto runner = std::make_shared<robotpipe::ros::SkillRunnerNode>("gesture_record_runner");
+    runner->set_parameter(rclcpp::Parameter(
+        "skill_yaml_path",
+        "/workspaces/robotpipe/robotpipe_skills/config/gesture_robot_control.yaml"));
+    runner->set_parameter(rclcpp::Parameter("sink_spin_rate_hz", 50.0));
+
+    runner->RegisterSourceBridge<sensor_msgs::msg::Image>(
+        "/rec_cam/image_raw", "camera_frames", rclcpp::QoS(10));
+    runner->RegisterSinkBridge<geometry_msgs::msg::Twist>(
+        "/rec_bot/cmd_vel", "robot_cmd_vel", rclcpp::QoS(10));
+
+    ASSERT_EQ(runner->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+
+    // Attach GraphRecorder on the internal "detected_gestures" stream
+    auto recorder = std::make_shared<GraphRecorder>();
+    ASSERT_TRUE(recorder->Start(rec_path.string()).ok());
+    runner->GetGraph().AttachRecorder(recorder, {"detected_gestures"});
+
+    ASSERT_EQ(runner->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+
+    auto sim_node = std::make_shared<rclcpp::Node>("rec_cam_publisher");
+    auto cam_pub = sim_node->create_publisher<sensor_msgs::msg::Image>("/rec_cam/image_raw", 10);
+
+    std::atomic<int> twist_count{0};
+    auto cmd_sub = sim_node->create_subscription<geometry_msgs::msg::Twist>(
+        "/rec_bot/cmd_vel", 10,
+        [&](const geometry_msgs::msg::Twist::SharedPtr) { twist_count.fetch_add(1); });
+
+    rclcpp::executors::SingleThreadedExecutor exec;
+    exec.add_node(runner->get_node_base_interface());
+    exec.add_node(sim_node);
+
+    for (int i = 0; i < 5; ++i) {
+        exec.spin_some();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    const std::vector<GestureType> seq = {
+        GestureType::kOpenPalm,
+        GestureType::kPointLeft,
+        GestureType::kFist,
+    };
+
+    for (size_t i = 0; i < seq.size(); ++i) {
+        Timestamp ts = Timestamp::FromMilliseconds(static_cast<int64_t>(i + 1) * 100);
+        cam_pub->publish(RenderHandGestureImage(seq[i], ts));
+        for (int s = 0; s < 5; ++s) {
+            exec.spin_some();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    recorder->Stop();
+    runner->GetGraph().DetachRecorder();
+    EXPECT_GE(twist_count.load(), 3);
+    EXPECT_EQ(recorder->RecordedCount(), 3u);
+
+    runner->deactivate();
+    runner->cleanup();
+    rclcpp::shutdown();
+
+    // Verify recorded HandGesture packets can be loaded and decoded deterministically
+    GraphReplayer replayer;
+    ASSERT_TRUE(replayer.LoadFromFile(rec_path.string()).ok());
+    ASSERT_EQ(replayer.RecordCount(), 3u);
+
+    const auto& records = replayer.GetRecords();
+    EXPECT_EQ(records[0].stream_name, "detected_gestures");
+    EXPECT_EQ(records[0].packet.Get<HandGesture>().type, GestureType::kOpenPalm);
+    EXPECT_EQ(records[1].packet.Get<HandGesture>().type, GestureType::kPointLeft);
+    EXPECT_EQ(records[2].packet.Get<HandGesture>().type, GestureType::kFist);
+
+    std::filesystem::remove(rec_path);
 }

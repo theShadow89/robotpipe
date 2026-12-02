@@ -26,6 +26,13 @@ target_link_libraries(robotpipe_graph
 
 target_compile_features(robotpipe_graph PUBLIC cxx_std_20)
 
+install(TARGETS robotpipe_graph
+    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION lib
+    RUNTIME DESTINATION bin
+)
+install(DIRECTORY include/ DESTINATION include)
+
 if(ROBOTPIPE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

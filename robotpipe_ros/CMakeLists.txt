@@ -47,6 +47,13 @@ set_target_properties(robotpipe_ros PROPERTIES
 
 target_compile_features(robotpipe_ros PUBLIC cxx_std_20)
 
+install(TARGETS robotpipe_ros
+    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION lib
+    RUNTIME DESTINATION bin
+)
+install(DIRECTORY include/ DESTINATION include)
+
 if(ROBOTPIPE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

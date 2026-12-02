@@ -43,6 +43,26 @@ target_link_libraries(visual_servoing_node
         robotpipe_skills
 )
 
+add_executable(gesture_control_node
+    src/gesture_control_node.cpp
+)
+
+target_link_libraries(gesture_control_node
+    PRIVATE
+        robotpipe_skills
+)
+
+install(TARGETS robotpipe_skills
+    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION lib
+    RUNTIME DESTINATION bin
+)
+install(TARGETS visual_servoing_node gesture_control_node
+    RUNTIME DESTINATION lib/robotpipe
+)
+install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY config launch worlds DESTINATION share/robotpipe_skills)
+
 if(ROBOTPIPE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

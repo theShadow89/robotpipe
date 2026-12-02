@@ -16,6 +16,13 @@ target_include_directories(robotpipe_core
 
 target_compile_features(robotpipe_core PUBLIC cxx_std_20)
 
+install(TARGETS robotpipe_core
+    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION lib
+    RUNTIME DESTINATION bin
+)
+install(DIRECTORY include/ DESTINATION include)
+
 if(ROBOTPIPE_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
