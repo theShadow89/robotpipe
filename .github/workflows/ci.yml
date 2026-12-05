@@ -3,6 +3,7 @@ name: RobotPipe CI
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
 
@@ -11,6 +12,9 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ros:jazzy-ros-base
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout repository
@@ -35,8 +39,8 @@ jobs:
         run: |
           source /opt/ros/jazzy/setup.bash
           cmake --install build --prefix /tmp/robotpipe_install
-          test -f /tmp/robotpipe_install/lib/librobotpipe_core.a
-          test -f /tmp/robotpipe_install/lib/librobotpipe_graph.a
+          test -f /tmp/robotpipe_install/lib/librobotpipe_core.so -o -f /tmp/robotpipe_install/lib/librobotpipe_core.a
+          test -f /tmp/robotpipe_install/lib/librobotpipe_graph.so -o -f /tmp/robotpipe_install/lib/librobotpipe_graph.a
           test -f /tmp/robotpipe_install/lib/robotpipe/gesture_control_node
           test -f /tmp/robotpipe_install/lib/robotpipe/visual_servoing_node
           test -f /tmp/robotpipe_install/share/robotpipe_skills/config/gesture_robot_control.yaml

@@ -1,171 +1,170 @@
-# 🤖 RobotPipe
+# 🤖 RobotPipe: Deterministic Dataflow Pipelines for ROS 2 Robot Skills
 
-**A MediaPipe-Inspired Dataflow Framework for ROS 2 Robot Skills**
+<p>
+  <a href="https://github.com/theShadow89/robotpipe/actions/workflows/ci.yml">
+    <img src="https://github.com/theShadow89/robotpipe/actions/workflows/ci.yml/badge.svg" alt="CI Status">
+  </a>
+  <a href="https://github.com/theShadow89/robotpipe/releases/tag/v0.1.0">
+    <img src="https://img.shields.io/badge/Release-v0.1.0-blue" alt="Release v0.1.0">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-Apache--2.0-brightgreen" alt="Apache-2.0 License">
+  </a>
+  <img src="https://img.shields.io/badge/ROS%202-Jazzy-purple" alt="ROS 2 Jazzy">
+  <img src="https://img.shields.io/badge/C%2B%2B-20-orange" alt="C++20">
+  <img src="https://img.shields.io/badge/Python-3.12%20(pybind11)-yellow" alt="Python 3.12">
+</p>
 
-RobotPipe brings Google MediaPipe's graph-based processing model to the robotics domain, enabling the construction of deterministic, high-performance perception-action pipelines as encapsulated **Robot Skills** within the ROS 2 ecosystem.
+**RobotPipe** is a MediaPipe-inspired C++20 and Python dataflow framework for building, composing, and executing deterministic perception-action pipelines (**Robot Skills**) in the **ROS 2** ecosystem.
+
+Instead of hardcoding brittle ROS 2 callback chains and ad-hoc synchronization logic inside monolithic nodes, RobotPipe models every robot skill as a **typed, validated dataflow graph** of middleware-independent `Calculator` nodes connected by bounded zero-copy streams and declarative temporal synchronization policies.
+
+> *"Write pure perception and control logic once — wire, synchronize, nest, record, and deploy anywhere on ROS 2."*
 
 ---
 
-## ✨ Key Features
+## 📢 Updates
 
-- **Declarative YAML Skills** — Define complex perception-action pipelines without writing wiring code
-- **Zero-Copy Dataflow** — Immutable `Packet` containers with shared-pointer semantics eliminate serialization overhead
-- **Deterministic Synchronization** — Four built-in sync policies (Exact, Approximate, Latest-Only, Pass-Through) ensure temporal coherence across heterogeneous sensor rates
-- **ROS 2 Lifecycle Integration** — Skills run as managed `LifecycleNode` entities with configure → activate → deactivate transitions
-- **High Throughput, Low Latency** — Benchmarked at **4,772 Hz** throughput with **209 μs** mean end-to-end latency across a 3-node pipeline
-- **C++20** — Leverages concepts, `std::shared_ptr`, and modern threading primitives
+- **(2026/12/03) `v0.1.0` Public Release** — First public release featuring the complete C++20 core runtime, ROS 2 Jazzy lifecycle & action bridge, Python (`pybind11`) bindings, hierarchical `SubgraphCalculator` composition, DOT/Mermaid visual export, deterministic `.rprec` Record & Replay with stream-tap support, OpenCV/YOLO visual servoing + Gazebo world, hand-gesture robot control, Camera + IMU `ApproximateTimeSync` fusion, and the step-by-step [Pipeline Creation Guide](docs/PIPELINE_GUIDE.md).
 
 ---
 
-## 🏗️ Architecture
+## 📑 Table of Contents
 
-```
-┌───────────────────────────────────────────────────────────┐
-│            Layer 3: ROS 2 Bridge (robotpipe_ros)          │
-│   SkillRunnerNode · SourceAdapter · SinkAdapter           │
-├───────────────────────────────────────────────────────────┤
-│         Layer 2: Graph Engine (robotpipe_graph)           │
-│   Graph · GraphNode · YamlParser · CalculatorRegistry     │
-├───────────────────────────────────────────────────────────┤
-│         Layer 1: Core Runtime (robotpipe_core)            │
-│   Packet · Timestamp · Calculator · PacketQueue           │
-│   ExactTimeSync · ApproxTimeSync · LatestOnly · PassThru  │
-└───────────────────────────────────────────────────────────┘
-```
+- [Motivation](#motivation)
+- [System Architecture](#system-architecture)
+- [Synchronization & Feedback Loops](#synchronization--feedback-loops)
+- [Built-in Skills & Use Cases](#built-in-skills--use-cases)
+- [Quick Start](#quick-start)
+- [Defining a Skill (YAML & Code)](#defining-a-skill-yaml--code)
+- [Benchmark Results](#benchmark-results)
+- [Project Structure](#project-structure)
+- [Roadmap](#roadmap)
+- [License](#license)
 
-### Module Structure
+---
 
-```
-robotpipe/
-├── robotpipe_core/          # Dataflow primitives & synchronization engine
-│   ├── include/robotpipe/core/
-│   │   ├── packet.hpp                      # Type-erased immutable data container
-│   │   ├── timestamp.hpp                   # Nanosecond-precision temporal model
-│   │   ├── calculator.hpp                  # Abstract processing unit interface
-│   │   ├── calculator_contract.hpp         # Port declaration for type safety
-│   │   ├── calculator_context.hpp          # Runtime I/O context
-│   │   ├── packet_queue.hpp                # Bounded thread-safe buffer
-│   │   ├── input_stream_handler.hpp        # Sync policy base class
-│   │   ├── exact_time_sync_handler.hpp     # All-streams same-timestamp sync
-│   │   ├── approximate_time_sync_handler.hpp  # Configurable slop tolerance
-│   │   ├── latest_only_handler.hpp         # Trigger + auxiliary sampling
-│   │   ├── pass_through_handler.hpp        # Immediate single-input trigger
-│   │   └── status.hpp                      # Error handling primitives
-│   ├── src/
-│   └── tests/
-│
-├── robotpipe_graph/         # Topology engine & declarative configuration
-│   ├── include/robotpipe/graph/
-│   │   ├── graph.hpp                       # DAG execution engine (sync & async)
-│   │   ├── graph_node.hpp                  # Calculator + handler + connections
-│   │   ├── graph_validator.hpp             # Cycle detection (Kahn's algorithm)
-│   │   ├── calculator_registry.hpp         # String→Factory singleton registry
-│   │   └── yaml_parser.hpp                 # YAML skill definition parser
-│   ├── src/
-│   └── tests/
-│
-├── robotpipe_msgs/          # ROS 2 action & message definitions
-│   ├── action/
-│   │   └── ExecuteSkill.action             # Standard goal/feedback/result action
-│   ├── CMakeLists.txt
-│   └── package.xml
-│
-├── robotpipe_ros/           # ROS 2 middleware bridge
-│   ├── include/robotpipe/ros/
-│   │   ├── skill_runner_node.hpp           # Lifecycle-managed skill executor
-│   │   ├── skill_action_bridge.hpp         # Action server bridge (goal/feedback/result)
-│   │   ├── ros_adapters.hpp                # Templated Source/Sink adapters
-│   │   └── timestamp_bridge.hpp            # rclcpp::Time ↔ Timestamp conversion
-│   ├── src/
-│   └── tests/
-│
-├── robotpipe_skills/        # Pilot skill implementations
-│   ├── include/robotpipe/skills/
-│   │   ├── object_detector_calculator.hpp
-│   │   ├── pose_estimator_calculator.hpp
-│   │   ├── visual_servoing_calculator.hpp
-│   │   └── bounding_box.hpp
-│   ├── config/
-│   │   └── visual_servoing_skill.yaml      # Declarative pipeline definition
-│   ├── src/
-│   └── tests/
-│
-├── .devcontainer/           # DevContainer for reproducible builds
-│   ├── Dockerfile
-│   └── devcontainer.json
-├── CMakeLists.txt           # Root build (conditional ROS 2 detection)
-└── README.md
+## Motivation
+
+Robotics applications frequently suffer from tight coupling between sensor drivers, synchronization logic, perception models, and control laws:
+
+- 🔄 **Decoupled Logic & Middleware** — `Calculator` nodes have zero `rclcpp` dependencies; ROS 2 topics (`Image`, `Imu`, `Twist`, `ExecuteSkill` actions) attach cleanly at the boundary via `SkillRunnerNode`.
+- ⏱️ **Deterministic Sensor Fusion** — Built-in policies (`ExactTimeSync`, `ApproximateTimeSync`, `LatestOnly`, `PassThrough`) handle heterogeneous rates (e.g., 30 Hz Camera + 100 Hz IMU) without custom ring buffers.
+- 🧩 **Hierarchical Composition** — Encapsulate perception and control stages into reusable `SubgraphCalculator` blocks (inline or external YAML files).
+- 🛡️ **Static Pre-Flight Safety** — `GraphValidator` checks port types, missing side packets, dangling connections, and illegal cycles before any motor command is emitted.
+- 📼 **Deterministic Record & Replay** — Capture input or internal streams (`.rprec`) and replay them bit-for-bit offline.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph ROS["Layer 3: ROS 2 Middleware Bridge (robotpipe_ros & robotpipe_msgs)"]
+        SRC["RosSourceAdapter&lt;MsgT&gt;<br/>(Camera, IMU, ...)"]
+        RUNNER["SkillRunnerNode<br/>(LifecycleNode + ExecuteSkill Action)"]
+        SINK["RosSinkAdapter&lt;MsgT&gt;<br/>(cmd_vel, ...)"]
+    end
+
+    subgraph GRAPH["Layer 2: Graph Engine (robotpipe_graph & robotpipe_py)"]
+        YAML["YamlParser &amp; CalculatorRegistry"]
+        VAL["GraphValidator<br/>(Types, Ports, DAG + Z⁻¹)"]
+        EXEC["Graph Scheduler<br/>(Sync / Async Workers + SubgraphCalculator)"]
+        OBS["Telemetry · DOT/Mermaid · GraphRecorder/Replayer"]
+    end
+
+    subgraph CORE["Layer 1: Core Runtime (robotpipe_core)"]
+        PKT["Zero-Copy Packet &amp; Timestamp (ns)"]
+        SYNC["InputStreamHandler<br/>(Exact · Approx · LatestOnly · PassThrough)"]
+        CALC["Calculator Lifecycle<br/>(InitContract · Open · Process · Close)"]
+    end
+
+    SRC --> RUNNER --> SINK
+    RUNNER --> EXEC
+    YAML --> VAL --> EXEC
+    EXEC --> OBS
+    EXEC --> SYNC --> CALC
+    CALC --> PKT
 ```
 
 ---
 
-## 📊 Benchmark Results
+## Synchronization & Feedback Loops
 
-Measured on a 3-node Visual Servoing pipeline (`ObjectDetector → PoseEstimator → VisualServoing`):
-
-| Metric | Value |
-|---|---|
-| **Throughput** | 4,772 Hz |
-| **Mean Latency** | 209 μs |
-| **Min Latency** | 27 μs |
-| **Max Latency** | 338 μs |
-| **Jitter (σ)** | 77 μs |
+| Policy | Behavior | Use Case |
+|---|---|---|
+| `PassThrough` | Fires immediately on single input arrival | Independent detectors, filters, mappers |
+| `ExactTimeSync` | Waits for identical nanosecond timestamps across all inputs | Hardware-synced stereo cameras |
+| `ApproximateTimeSync` | Matches packets within configurable `slop_ms` window | **Camera (30 Hz) + IMU (100 Hz)** fusion |
+| `LatestOnly` | Primary `trigger` stream fires; secondaries supply latest sample | Visual servoing with async odometry/joint state |
+| `Delay1Calculator` (`Z⁻¹`) | Emits previous-step packet to break algebraic loops | Closed-loop state estimation & filtering |
 
 ---
 
-## 🚀 Quick Start
+## Built-in Skills & Use Cases
+
+RobotPipe ships with ready-to-run perception-action pipelines in [`robotpipe_skills/`](robotpipe_skills/):
+
+| Use Case / Skill | Pipeline | Key Features | Config / Node |
+|---|---|---|---|
+| **Visual Servoing (YOLO + Gazebo)** | `YoloDetectorCalculator` → `PoseEstimatorCalculator` → `VisualServoingCalculator` | OpenCV DNN (YOLOv5/v8 ONNX) + HSV color-blob fallback, Gazebo Sim world & `ros_gz_bridge` | [`yolo_visual_servoing_skill.yaml`](robotpipe_skills/config/yolo_visual_servoing_skill.yaml) · [`visual_servoing_node`](robotpipe_skills/src/visual_servoing_node.cpp) |
+| **Hand-Gesture Robot Control** | `hand_perception` subgraph → `motion_controller` subgraph | OpenCV convex hull & convexity defects (`OPEN_PALM`, `FIST`, `POINT_LEFT/RIGHT`, `VICTORY`) + `.rprec` gesture recording | [`gesture_robot_control.yaml`](robotpipe_skills/config/gesture_robot_control.yaml) · [`gesture_control_node`](robotpipe_skills/src/gesture_control_node.cpp) |
+| **Camera + IMU Fusion** | `YoloDetector` → `PoseEstimator` → `VisualInertialFusionCalculator` (`ApproximateTimeSync`) → `VisualServoing` | Quaternion horizon stabilization across heterogeneous 30 Hz / 100 Hz ROS 2 topics | [`visual_inertial_fusion.yaml`](robotpipe_skills/config/visual_inertial_fusion.yaml) |
+
+---
+
+## Quick Start
 
 ### Prerequisites
 
-- Docker (for DevContainer builds)
-- VS Code with Dev Containers extension (optional, for IDE integration)
+- **C++20** (GCC 13+ or Clang 16+), **CMake** ≥ 3.22, **Ninja**
+- **ROS 2 Jazzy** (optional — `robotpipe_core`, `robotpipe_graph`, and `robotpipe_py` build standalone without ROS 2)
+- **yaml-cpp**, **OpenCV** (`core`, `imgproc`, `dnn`), **pybind11** (optional, for Python bindings)
+- **Docker** (recommended for reproducible builds via `.devcontainer/`)
 
 ### Build & Test (Docker)
 
 ```bash
-# Clone
-git clone <repo-url> ~/Projects/robotpipe
-cd ~/Projects/robotpipe
+git clone https://github.com/theShadow89/robotpipe.git
+cd robotpipe
 
 # Build the DevContainer image
 docker build -t robotpipe:dev .devcontainer/
 
-# Build the project
+# Configure, build, and run all 72 tests (C++ GTest + Python pytest)
 docker run --rm \
   -v $(pwd):/workspaces/robotpipe \
   -w /workspaces/robotpipe/build \
   robotpipe:dev bash -c \
-  "source /opt/ros/jazzy/setup.bash && cmake .. && ninja"
-
-# Run all tests
-docker run --rm \
-  -v $(pwd):/workspaces/robotpipe \
-  -w /workspaces/robotpipe/build \
-  robotpipe:dev bash -c \
-  "source /opt/ros/jazzy/setup.bash && cmake .. && ninja && ctest --output-on-failure"
+  "source /opt/ros/jazzy/setup.bash && cmake -G Ninja .. && ninja && ctest --output-on-failure"
 ```
 
-### Build with colcon (inside container)
+### Build with `colcon` (ROS 2 Workspace)
 
 ```bash
-docker run --rm -it \
-  -v $(pwd):/workspaces/robotpipe \
-  -w /workspaces/robotpipe \
-  robotpipe:dev bash -c \
-  "source /opt/ros/jazzy/setup.bash && colcon build && colcon test && colcon test-result --all"
+source /opt/ros/jazzy/setup.bash
+colcon build --cmake-args -DROBOTPIPE_BUILD_TESTS=ON
+colcon test && colcon test-result --all
 ```
 
-### VS Code DevContainer
+### Run Gesture Control on a Live Camera Topic
 
-Open the project in VS Code and select **"Reopen in Container"** when prompted. The DevContainer is pre-configured with ROS 2 Jazzy, GCC 13, CMake, Ninja, and all dependencies.
+```bash
+source install/setup.bash
+ros2 run robotpipe gesture_control_node --ros-args \
+  -p skill_yaml_path:=$(pwd)/robotpipe_skills/config/gesture_robot_control.yaml \
+  -p image_topic:=/camera/image_raw \
+  -p cmd_vel_topic:=/cmd_vel \
+  -p record_gestures_path:=/tmp/gestures.rprec
+```
 
 ---
 
-## 📝 Defining a Skill (YAML)
+## Defining a Skill (YAML & Code)
 
-> 📖 **New!** See the complete [**Pipeline Creation Guide**](docs/PIPELINE_GUIDE.md) for sync policies, subgraphs, feedback loops, custom calculators (C++/Python), ROS 2 wiring, and Record & Replay.
+> 📖 **Complete Guide:** See [**`docs/PIPELINE_GUIDE.md`**](docs/PIPELINE_GUIDE.md) for a step-by-step walkthrough covering sync policies, programmatic C++20 & Python graph construction, subgraphs, feedback loops, custom calculators, ROS 2 wiring, and Record & Replay.
 
-Skills are defined declaratively in YAML. Here's the included Visual Servoing pilot:
+### Declarative YAML Example
 
 ```yaml
 skill_name: "VisualServoingSkill"
@@ -188,104 +187,59 @@ streams:
 nodes:
   - id: "detector"
     calculator: "ObjectDetectorCalculator"
-    inputs:
-      IMAGE: "camera_frames"
-    outputs:
-      BOXES: "object_boxes"
-    side_packets:
-      TARGET_LABEL: "target_cylinder"
+    inputs: { IMAGE: "camera_frames" }
+    outputs: { BOXES: "object_boxes" }
+    side_packets: { TARGET_LABEL: "target_cylinder" }
     sync_policy: "PassThrough"
 
   - id: "pose_estimator"
     calculator: "PoseEstimatorCalculator"
-    inputs:
-      BOXES: "object_boxes"
-    outputs:
-      TARGET_POSE: "target_poses"
+    inputs: { BOXES: "object_boxes" }
+    outputs: { TARGET_POSE: "target_poses" }
     sync_policy: "PassThrough"
 
   - id: "visual_servoing"
     calculator: "VisualServoingCalculator"
-    inputs:
-      TARGET_POSE: "target_poses"
-    outputs:
-      CMD_VEL: "robot_cmd_vel"
-    side_packets:
-      DESIRED_DISTANCE: 0.5
-      KP_LINEAR: 1.2
-      KP_ANGULAR: 1.5
+    inputs: { TARGET_POSE: "target_poses" }
+    outputs: { CMD_VEL: "robot_cmd_vel" }
+    side_packets: { DESIRED_DISTANCE: 0.5, KP_LINEAR: 1.2, KP_ANGULAR: 1.5 }
     sync_policy: "PassThrough"
 ```
 
 ---
 
-## 🔧 Writing a Custom Calculator
+## Benchmark Results
 
-Implement the `Calculator` interface to add new processing nodes:
+Measured on the 3-node Visual Servoing pipeline (`ObjectDetector → PoseEstimator → VisualServoing`):
 
-```cpp
-#include <robotpipe/core/calculator.hpp>
+| Metric | Value |
+|---|---|
+| **Throughput** | **4,772 Hz** |
+| **Mean Latency** | **209 μs** |
+| **Min Latency** | **27 μs** |
+| **Max Latency** | **338 μs** |
+| **Jitter (σ)** | **77 μs** |
 
-class MyCalculator : public robotpipe::Calculator {
-public:
-    static Status InitContract(CalculatorContract& contract) {
-        contract.AddInput("INPUT", typeid(MyInputType));
-        contract.AddOutput("OUTPUT", typeid(MyOutputType));
-        return Status::OK();
-    }
+---
 
-    Status Open(CalculatorContext& ctx) override {
-        // Initialize resources (models, buffers, etc.)
-        return Status::OK();
-    }
+## Project Structure
 
-    Status Process(CalculatorContext& ctx) override {
-        auto input = ctx.Input("INPUT").Get<MyInputType>();
-        auto result = process(input);
-        ctx.Output("OUTPUT").Send(
-            Packet::Make(result, ctx.InputTimestamp()));
-        return Status::OK();
-    }
-
-    Status Close(CalculatorContext& ctx) override {
-        return Status::OK();
-    }
-};
-
-// Register for use in YAML definitions
-ROBOTPIPE_REGISTER_CALCULATOR(MyCalculator);
+```
+robotpipe/
+├── robotpipe_core/       # Zero-copy Packet, Timestamp, Calculator, PacketQueue, Sync Handlers, Delay1
+├── robotpipe_graph/      # Graph DAG engine, YamlParser, GraphValidator, SubgraphCalculator, Telemetry, Exporter, Recorder
+├── robotpipe_msgs/       # ROS 2 ExecuteSkill.action definition
+├── robotpipe_ros/        # SkillRunnerNode (LifecycleNode), RosSourceAdapter, RosSinkAdapter, SkillActionBridge
+├── robotpipe_py/         # pybind11 Python bindings & pytest suite
+├── robotpipe_skills/     # YOLO/HSV Detector, Gesture Control, Camera+IMU Fusion, Visual Servoing, Gazebo world & launch
+├── docs/                 # Pipeline Creation Guide (docs/PIPELINE_GUIDE.md)
+├── .github/workflows/    # GitHub Actions CI (ROS 2 Jazzy)
+└── .devcontainer/        # Reproducible Docker DevContainer
 ```
 
 ---
 
-## 🧩 Synchronization Policies
-
-| Policy | Behavior | Use Case |
-|---|---|---|
-| `ExactTimeSync` | Waits for matching timestamps on all inputs | Multi-camera stereo, synchronized HW triggers |
-| `ApproximateTimeSync` | Matches within configurable temporal tolerance | Camera (30Hz) + IMU (100Hz) fusion |
-| `LatestOnly` | Primary stream triggers; secondaries provide latest value | Visual servoing: image triggers, samples joint state |
-| `PassThrough` | Fires immediately on any single input arrival | Independent filters, transforms |
-
----
-
-## 📋 Requirements
-
-- **C++20** (GCC 13+ or Clang 16+)
-- **ROS 2 Jazzy** (optional — core + graph build without ROS 2)
-- **CMake** ≥ 3.22
-- **yaml-cpp**
-- **Google Test** (for tests)
-
----
-
-## 📄 License
-
-Licensed under the [Apache License, Version 2.0](LICENSE).
-
----
-
-## 🗺️ Roadmap
+## Roadmap
 
 - [x] ROS 2 Action Server Bridge (`ExecuteSkill` action protocol)
 - [x] Delay-1 Calculator for explicit feedback loops (Z⁻¹ operator)
@@ -295,3 +249,9 @@ Licensed under the [Apache License, Version 2.0](LICENSE).
 - [x] Deterministic record & replay
 - [x] Real sensor integration (YOLO + Gazebo simulation)
 - [x] Subgraph nesting & hierarchical composition
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
