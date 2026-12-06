@@ -166,7 +166,7 @@ TEST(RealSensorIntegrationTest, ClosedLoopRosVisualServoingSimulation) {
     auto runner = std::make_shared<robotpipe::ros::SkillRunnerNode>("test_yolo_servoing_runner");
     runner->set_parameter(rclcpp::Parameter(
         "skill_yaml_path",
-        "/workspaces/robotpipe/robotpipe_skills/config/yolo_visual_servoing_skill.yaml"));
+        std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/yolo_visual_servoing_skill.yaml"));
     runner->set_parameter(rclcpp::Parameter("sink_spin_rate_hz", 50.0));
 
     runner->RegisterSourceBridge<sensor_msgs::msg::Image>(

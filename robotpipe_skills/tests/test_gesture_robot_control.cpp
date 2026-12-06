@@ -147,7 +147,7 @@ TEST(GestureRobotControlTest, HierarchicalRosGestureRobotNavigation) {
     auto runner = std::make_shared<robotpipe::ros::SkillRunnerNode>("gesture_robot_runner");
     runner->set_parameter(rclcpp::Parameter(
         "skill_yaml_path",
-        "/workspaces/robotpipe/robotpipe_skills/config/gesture_robot_control.yaml"));
+        std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/gesture_robot_control.yaml"));
     runner->set_parameter(rclcpp::Parameter("sink_spin_rate_hz", 50.0));
 
     runner->RegisterSourceBridge<sensor_msgs::msg::Image>(
@@ -260,7 +260,7 @@ TEST(GestureRobotControlTest, RosCameraTopicRecordsGesturesAndReplaysControl) {
     auto runner = std::make_shared<robotpipe::ros::SkillRunnerNode>("gesture_record_runner");
     runner->set_parameter(rclcpp::Parameter(
         "skill_yaml_path",
-        "/workspaces/robotpipe/robotpipe_skills/config/gesture_robot_control.yaml"));
+        std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/gesture_robot_control.yaml"));
     runner->set_parameter(rclcpp::Parameter("sink_spin_rate_hz", 50.0));
 
     runner->RegisterSourceBridge<sensor_msgs::msg::Image>(

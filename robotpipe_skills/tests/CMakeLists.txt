@@ -1,3 +1,5 @@
+add_compile_definitions(ROBOTPIPE_SKILLS_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../config")
+
 add_executable(test_visual_servoing_skill
     test_visual_servoing_skill.cpp
 )

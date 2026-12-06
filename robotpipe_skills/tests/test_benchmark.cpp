@@ -14,7 +14,7 @@ using namespace robotpipe::graph;
 TEST(BenchmarkTest, PipelineLatencyAndJitter) {
     robotpipe::skills::RegisterBuiltinSkills();
 
-    std::string config_path = "/workspaces/robotpipe/robotpipe_skills/config/visual_servoing_skill.yaml";
+    std::string config_path = std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/visual_servoing_skill.yaml";
     Graph graph;
     ASSERT_TRUE(YamlParser::ParseFile(config_path, graph).ok());
 

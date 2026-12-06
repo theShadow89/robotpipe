@@ -63,7 +63,7 @@ TEST(VisualInertialFusionTest, DirectApproximateSyncAndTiltCompensation) {
 
     Graph graph;
     ASSERT_TRUE(YamlParser::ParseFile(
-        "/workspaces/robotpipe/robotpipe_skills/config/visual_inertial_fusion.yaml", graph).ok());
+        std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/visual_inertial_fusion.yaml", graph).ok());
     ASSERT_TRUE(graph.Open().ok());
 
     // Simulate 100 Hz IMU (every 10 ms) and 30 Hz Camera (every 33 ms)
@@ -102,7 +102,7 @@ TEST(VisualInertialFusionTest, OutOfSlopPacketsDoNotFuse) {
 
     Graph graph;
     ASSERT_TRUE(YamlParser::ParseFile(
-        "/workspaces/robotpipe/robotpipe_skills/config/visual_inertial_fusion.yaml", graph).ok());
+        std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/visual_inertial_fusion.yaml", graph).ok());
     ASSERT_TRUE(graph.Open().ok());
 
     // Camera at t = 100ms, IMU at t = 250ms (150ms apart > slop_ms=20)
@@ -130,7 +130,7 @@ TEST(VisualInertialFusionTest, HeterogeneousRosTopicsEndToEnd) {
     auto runner = std::make_shared<robotpipe::ros::SkillRunnerNode>("visual_inertial_runner");
     runner->set_parameter(rclcpp::Parameter(
         "skill_yaml_path",
-        "/workspaces/robotpipe/robotpipe_skills/config/visual_inertial_fusion.yaml"));
+        std::string(ROBOTPIPE_SKILLS_CONFIG_DIR) + "/visual_inertial_fusion.yaml"));
     runner->set_parameter(rclcpp::Parameter("sink_spin_rate_hz", 50.0));
 
     runner->RegisterSourceBridge<sensor_msgs::msg::Image>(
