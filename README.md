@@ -4,8 +4,8 @@
   <a href="https://github.com/theShadow89/robotpipe/actions/workflows/ci.yml">
     <img src="https://github.com/theShadow89/robotpipe/actions/workflows/ci.yml/badge.svg" alt="CI Status">
   </a>
-  <a href="https://github.com/theShadow89/robotpipe/releases/tag/v0.1.0">
-    <img src="https://img.shields.io/badge/Release-v0.1.0-blue" alt="Release v0.1.0">
+  <a href="https://github.com/theShadow89/robotpipe/releases/tag/v0.1.1">
+    <img src="https://img.shields.io/badge/Release-v0.1.1-blue" alt="Release v0.1.1">
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache--2.0-brightgreen" alt="Apache-2.0 License">
@@ -25,6 +25,7 @@ Instead of hardcoding brittle ROS 2 callback chains and ad-hoc synchronization l
 
 ## 📢 Updates
 
+- **(2026/12/06) `v0.1.1` Maintenance & Docs Release** — Fixed GitHub Actions CI (`bash` shell & portable `ROBOTPIPE_SKILLS_CONFIG_DIR` test paths, 72/72 tests green) and overhauled `README.md` with Mermaid architecture diagram, skills catalog, and quick-start workflows.
 - **(2026/12/03) `v0.1.0` Public Release** — First public release featuring the complete C++20 core runtime, ROS 2 Jazzy lifecycle & action bridge, Python (`pybind11`) bindings, hierarchical `SubgraphCalculator` composition, DOT/Mermaid visual export, deterministic `.rprec` Record & Replay with stream-tap support, OpenCV/YOLO visual servoing + Gazebo world, hand-gesture robot control, Camera + IMU `ApproximateTimeSync` fusion, and the step-by-step [Pipeline Creation Guide](docs/PIPELINE_GUIDE.md).
 
 ---
