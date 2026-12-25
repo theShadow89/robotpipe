@@ -48,6 +48,7 @@ core::Status HandGestureDetectorCalculator::InitContract(core::CalculatorContrac
 }
 
 core::Status HandGestureDetectorCalculator::Open(core::CalculatorContext* ctx) {
+    *this = HandGestureDetectorCalculator(); // Drop parameters of a previous run
     if (ctx->HasSidePacket("MIN_AREA")) {
         min_area_ = ctx->SidePacket("MIN_AREA").Get<double>();
     }

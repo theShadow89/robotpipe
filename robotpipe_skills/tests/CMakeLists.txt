@@ -65,3 +65,15 @@ target_link_libraries(test_visual_inertial_fusion
 
 add_test(NAME visual_inertial_fusion_test COMMAND test_visual_inertial_fusion)
 gtest_discover_tests(test_visual_inertial_fusion)
+
+add_executable(test_reference_skills
+    test_reference_skills.cpp
+)
+
+target_link_libraries(test_reference_skills
+    PRIVATE
+        robotpipe_skills
+        GTest::gtest_main
+)
+
+gtest_discover_tests(test_reference_skills)

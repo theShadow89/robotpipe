@@ -1,5 +1,6 @@
 add_executable(test_robotpipe_graph
     test_graph.cpp
+    test_graph_runtime.cpp
     test_yaml_parser.cpp
     test_delay1_calculator.cpp
     test_enhanced_graph_validator.cpp

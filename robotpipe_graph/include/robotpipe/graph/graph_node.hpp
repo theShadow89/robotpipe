@@ -10,6 +10,10 @@
 #include <unordered_map>
 #include <chrono>
 #include <mutex>
+#include <cstdint>
+#include <exception>
+#include <limits>
+#include <optional>
 
 namespace robotpipe::graph {
 
@@ -55,7 +59,26 @@ public:
     }
 
     void SetSidePacket(const std::string& tag, core::Packet packet) {
+        if (base_side_packets_) {
+            (*base_side_packets_)[tag] = packet;
+        }
         side_packets_[tag] = std::move(packet);
+    }
+
+    // Temporarily replace a side packet; ClearSidePacketOverrides() restores the original.
+    // Takes effect at the next Open().
+    void SetSidePacketOverride(const std::string& tag, core::Packet packet) {
+        if (!base_side_packets_) {
+            base_side_packets_ = side_packets_;
+        }
+        side_packets_[tag] = std::move(packet);
+    }
+
+    void ClearSidePacketOverrides() {
+        if (base_side_packets_) {
+            side_packets_ = std::move(*base_side_packets_);
+            base_side_packets_.reset();
+        }
     }
 
     [[nodiscard]] const std::unordered_map<std::string, std::string>& GetInputConnections() const {
@@ -74,14 +97,13 @@ public:
         if (!calculator_) {
             return core::Status::FailedPrecondition("No calculator assigned to node " + id_);
         }
-        if (is_contract_initialized_) {
-            return core::Status::Ok();
-        }
-        auto status = calculator_->InitContract(&contract_);
-        if (status.ok()) {
+        if (!is_contract_initialized_) {
+            auto status = Guard("InitContract", [&] { return calculator_->InitContract(&contract_); });
+            if (!status.ok()) return status;
             is_contract_initialized_ = true;
         }
-        return status;
+        CoerceNumericSidePackets();
+        return core::Status::Ok();
     }
 
     core::Status Open(const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& stream_queues = {}) {
@@ -92,7 +114,7 @@ public:
         for (const auto& [tag, packet] : side_packets_) {
             ctx.SetSidePacket(tag, packet);
         }
-        auto status = calculator_->Open(&ctx);
+        auto status = Guard("Open", [&] { return calculator_->Open(&ctx); });
         if (!status.ok()) return status;
 
         // Dispatch initial seed tokens emitted during Open()
@@ -123,11 +145,14 @@ public:
         for (const auto& [tag, packet] : side_packets_) {
             ctx.SetSidePacket(tag, packet);
         }
-        return calculator_->Close(&ctx);
+        return Guard("Close", [&] { return calculator_->Close(&ctx); });
     }
 
+    // False also while another thread is executing this node: sync handlers may drop
+    // packets while checking, so they must never run concurrently.
     [[nodiscard]] bool IsReady() const {
-        return handler_ && handler_->IsReady();
+        std::unique_lock<std::mutex> lock(step_mutex_, std::try_to_lock);
+        return lock.owns_lock() && handler_ && handler_->IsReady();
     }
 
     [[nodiscard]] NodeTelemetry GetTelemetry() const {
@@ -143,10 +168,22 @@ public:
         telemetry_.min_execution_time_ns = 0;
         telemetry_.max_execution_time_ns = 0;
         telemetry_.last_input_timestamp = core::Timestamp::Unset();
+        telemetry_.error_count = 0;
+        telemetry_.last_error.clear();
     }
 
     core::Status Step(const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& stream_queues) {
-        if (!IsReady()) {
+        bool attempted = false;
+        return TryStep(stream_queues, attempted);
+    }
+
+    // Like Step(), also reporting whether an input set was consumed. A node never runs on
+    // two threads at once, which keeps its state safe and its outputs in input order.
+    core::Status TryStep(const std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>& stream_queues,
+                         bool& attempted) {
+        attempted = false;
+        std::unique_lock<std::mutex> step_lock(step_mutex_, std::try_to_lock);
+        if (!step_lock.owns_lock() || !handler_ || !handler_->IsReady()) {
             return core::Status::Unavailable("Node " + id_ + " is not ready to process.");
         }
 
@@ -160,16 +197,21 @@ public:
             return status;
         }
 
+        attempted = true;
+
         const auto start_time = std::chrono::steady_clock::now();
 
         // Execute cyclic processing
-        status = calculator_->Process(&ctx);
+        status = Guard("Process", [&] { return calculator_->Process(&ctx); });
 
         const auto end_time = std::chrono::steady_clock::now();
         const auto duration_ns = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
 
         if (!status.ok()) {
+            std::lock_guard<std::mutex> lock(telemetry_mutex_);
+            ++telemetry_.error_count;
+            telemetry_.last_error = status.ToString();
             return status;
         }
 
@@ -210,6 +252,49 @@ public:
     }
 
 private:
+    // Convert exceptions escaping user code into a Status, so that a faulty calculator
+    // cannot terminate the process from a worker thread.
+    template <typename Fn>
+    core::Status Guard(const char* phase, Fn&& fn) const {
+        try {
+            return fn();
+        } catch (const std::exception& e) {
+            return core::Status::Internal("Node '" + id_ + "' threw in " + phase + "(): " + e.what());
+        } catch (...) {
+            return core::Status::Internal("Node '" + id_ + "' threw in " + phase + "(): unknown exception");
+        }
+    }
+
+    // YAML and action goals cannot express the exact C++ type ("1" for a double): apply
+    // lossless numeric conversions towards the type declared in the contract.
+    void CoerceNumericSidePackets() {
+        for (auto& [tag, packet] : side_packets_) {
+            auto spec = contract_.GetSidePackets().find(tag);
+            if (spec == contract_.GetSidePackets().end() || !spec->second.type_info) continue;
+
+            int64_t value = 0;
+            if (packet.ValidateType<int>()) {
+                value = packet.Get<int>();
+            } else if (packet.ValidateType<int64_t>()) {
+                value = packet.Get<int64_t>();
+            } else {
+                continue;
+            }
+
+            constexpr int64_t kMaxExactDouble = int64_t{1} << 53;
+            const auto& wanted = *spec->second.type_info;
+            const auto ts = packet.GetTimestamp();
+            if (wanted == typeid(double) && value >= -kMaxExactDouble && value <= kMaxExactDouble) {
+                packet = core::Packet::MakeCopy<double>(static_cast<double>(value), ts);
+            } else if (wanted == typeid(int64_t)) {
+                packet = core::Packet::MakeCopy<int64_t>(value, ts);
+            } else if (wanted == typeid(int) && value >= std::numeric_limits<int>::min() &&
+                       value <= std::numeric_limits<int>::max()) {
+                packet = core::Packet::MakeCopy<int>(static_cast<int>(value), ts);
+            }
+        }
+    }
+
     std::string id_;
     std::unique_ptr<core::Calculator> calculator_;
     std::unique_ptr<core::InputStreamHandler> handler_;
@@ -218,7 +303,9 @@ private:
     std::unordered_map<std::string, std::string> input_connections_;
     std::unordered_map<std::string, std::string> output_connections_;
     std::unordered_map<std::string, core::Packet> side_packets_;
+    std::optional<std::unordered_map<std::string, core::Packet>> base_side_packets_;
     bool is_contract_initialized_{false};
+    mutable std::mutex step_mutex_;
     std::string calculator_type_;
     mutable std::mutex telemetry_mutex_;
     NodeTelemetry telemetry_;

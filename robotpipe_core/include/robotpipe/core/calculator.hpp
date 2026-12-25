@@ -13,7 +13,9 @@ public:
     // Phase 1: Contract declaration (static stream & side packet verification)
     virtual Status InitContract(CalculatorContract* contract) = 0;
 
-    // Phase 2: Resource allocation, model loading, memory pre-allocation
+    // Phase 2: Resource allocation, model loading, memory pre-allocation.
+    // Called again on the same instance when a graph is restarted: reset any state and
+    // fall back to defaults for side packets that are absent.
     virtual Status Open(CalculatorContext* /*ctx*/) {
         return Status::Ok();
     }

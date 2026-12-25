@@ -31,6 +31,7 @@ public:
     }
 
     core::Status Open(core::CalculatorContext* ctx) override {
+        *this = VisualServoingCalculator(); // Drop parameters of a previous run
         if (ctx->HasSidePacket("DESIRED_DISTANCE")) {
             desired_distance_ = ctx->SidePacket("DESIRED_DISTANCE").Get<double>();
         }

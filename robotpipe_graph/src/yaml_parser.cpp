@@ -189,9 +189,9 @@ core::Status ParseYamlNode(
                     }
                 }
 
-                std::string display_name = has_inline_sub
-                    ? sub_key
-                    : (sub_yml["skill_name"] ? sub_yml["skill_name"].as<std::string>() : node_id);
+                // Files up to v0.1 name a pipeline with 'skill_name'
+                const YAML::Node name = sub_yml["name"] ? sub_yml["name"] : sub_yml["skill_name"];
+                std::string display_name = has_inline_sub ? sub_key : (name ? name.as<std::string>() : node_id);
                 calc_type_label = "Subgraph(" + display_name + ")";
                 calc = std::make_unique<SubgraphCalculator>(
                     built_subgraph, std::move(input_map), std::move(output_map), display_name);

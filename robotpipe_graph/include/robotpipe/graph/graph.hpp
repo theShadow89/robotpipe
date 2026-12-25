@@ -12,6 +12,8 @@
 #include <atomic>
 #include <chrono>
 #include <unordered_set>
+#include <algorithm>
+#include <mutex>
 
 namespace robotpipe::graph {
 
@@ -39,6 +41,40 @@ public:
             return it->second;
         }
         return nullptr;
+    }
+
+    /**
+     * @brief Queue private to one reader of a stream, identified by reader_id.
+     *
+     * Every reader receives all packets. The first one uses the stream's own queue, the
+     * following ones get an independent copy. Repeated calls return the same queue.
+     * GetStream() and PopOutput() access the stream's own queue instead: do not pop from
+     * them on a stream that also has readers, or those packets are taken from the first.
+     */
+    std::shared_ptr<core::PacketQueue> GetReader(const std::string& stream_name,
+                                                 const std::string& reader_id) {
+        auto stream = GetStream(stream_name);
+        if (!stream) return nullptr;
+
+        std::lock_guard<std::mutex> lock(readers_mutex_);
+        auto& readers = readers_[stream_name];
+        if (auto it = readers.find(reader_id); it != readers.end()) {
+            return it->second;
+        }
+        auto queue = readers.empty() ? stream : stream->AddSubscriber(/*copy_backlog=*/!is_open_);
+        readers[reader_id] = queue;
+        return queue;
+    }
+
+    // Stop and remove all nodes, streams and readers.
+    void Clear() {
+        Stop();
+        DetachRecorder();
+        nodes_.clear();
+        node_indices_.clear();
+        streams_.clear();
+        std::lock_guard<std::mutex> lock(readers_mutex_);
+        readers_.clear();
     }
 
     core::Status AddNode(std::unique_ptr<GraphNode> node) {
@@ -75,6 +111,12 @@ public:
             node->SetSidePacket(tag, packet);
         }
     }
+
+    // Per-run side packets, applied at the next Open() and undone by
+    // ClearSidePacketOverrides(). For a subgraph node, tag may be "<inner_node>.<TAG>".
+    core::Status SetSidePacketOverride(const std::string& node_id, const std::string& tag, core::Packet packet);
+    void SetGlobalSidePacketOverride(const std::string& tag, core::Packet packet);
+    void ClearSidePacketOverrides();
 
     void AttachRecorder(std::shared_ptr<GraphRecorder> recorder,
                         const std::vector<std::string>& tap_streams = {}) {
@@ -138,6 +180,14 @@ public:
 
     // Single synchronous step across all nodes that are currently ready (snapshot-based)
     bool Step() {
+        core::Status first_error;
+        return StepWithStatus(first_error);
+    }
+
+    // Like Step(), also reporting the first calculator failure. Returns true if any node
+    // consumed an input set, whether or not it succeeded.
+    bool StepWithStatus(core::Status& first_error) {
+        first_error = core::Status::Ok();
         if (!is_open_) return false;
         std::vector<GraphNode*> ready_nodes;
         ready_nodes.reserve(nodes_.size());
@@ -149,9 +199,11 @@ public:
 
         bool any_executed = false;
         for (auto* node : ready_nodes) {
-            auto status = node->Step(streams_);
-            if (status.ok()) {
-                any_executed = true;
+            bool attempted = false;
+            auto status = node->TryStep(streams_, attempted);
+            any_executed = any_executed || attempted;
+            if (attempted && !status.ok() && first_error.ok()) {
+                first_error = status;
             }
         }
         return any_executed;
@@ -231,6 +283,10 @@ public:
                 st.current_size = queue->Size();
                 st.max_capacity = queue->MaxCapacity();
                 st.dropped_count = queue->DroppedCount();
+                for (const auto& reader : queue->GetSubscribers()) {
+                    st.current_size = std::max(st.current_size, reader->Size());
+                    st.dropped_count += reader->DroppedCount();
+                }
                 st.policy = queue->Policy();
             }
             gt.streams[name] = st;
@@ -254,12 +310,10 @@ private:
             bool executed_any = false;
             for (auto& node : nodes_) {
                 if (!is_running_) break;
-                if (node->IsReady()) {
-                    auto status = node->Step(streams_);
-                    if (status.ok()) {
-                        executed_any = true;
-                    }
-                }
+                // Failures are recorded in the node telemetry
+                bool attempted = false;
+                (void)node->TryStep(streams_, attempted);
+                executed_any = executed_any || attempted;
             }
 
             if (!executed_any && is_running_) {
@@ -269,14 +323,16 @@ private:
         }
     }
 
-    bool is_running_;
-    bool is_open_;
+    std::atomic<bool> is_running_;
+    std::atomic<bool> is_open_;
     std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>> streams_;
     std::unordered_map<std::string, size_t> node_indices_;
     std::vector<std::unique_ptr<GraphNode>> nodes_;
     std::vector<std::thread> workers_;
     std::shared_ptr<GraphRecorder> recorder_;
     std::unordered_set<std::string> tapped_streams_;
+    std::mutex readers_mutex_;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>>> readers_;
 };
 
 } // namespace robotpipe::graph
@@ -296,27 +352,48 @@ inline core::Status Graph::Open() {
         return val_status;
     }
 
-    // 2. Wire streams to each node's input handler
+    // 2. Make queues closed by a previous Stop() usable again
+    for (auto& [_, queue] : streams_) {
+        if (queue) queue->Reopen();
+    }
+
+    // On failure, release what was already opened and discard seed packets
+    size_t opened = 0;
+    auto fail = [&](core::Status status) {
+        for (size_t i = 0; i < opened; ++i) {
+            nodes_[i]->Close();
+        }
+        for (auto& [_, queue] : streams_) {
+            if (queue) queue->Close();
+        }
+        return status;
+    };
+
+    // 3. Wire every input to its own reader queue. All wiring precedes any Open(), so
+    // seed packets emitted there reach every consumer.
     for (auto& node : nodes_) {
         auto handler = node->GetInputStreamHandler();
         if (!handler) {
-            return core::Status::FailedPrecondition("Node " + node->GetId() + " has no input handler.");
+            return fail(core::Status::FailedPrecondition("Node " + node->GetId() + " has no input handler."));
         }
+        handler->ClearStreams();
 
         for (const auto& [tag, stream_name] : node->GetInputConnections()) {
-            auto stream_queue = GetStream(stream_name);
+            auto stream_queue = GetReader(stream_name, "node:" + node->GetId() + "/" + tag);
             if (!stream_queue) {
-                return core::Status::NotFound("Stream '" + stream_name +
-                                              "' connected to node '" + node->GetId() + "' not found.");
+                return fail(core::Status::NotFound("Stream '" + stream_name +
+                                                   "' connected to node '" + node->GetId() + "' not found."));
             }
             handler->AddStream(tag, stream_queue);
         }
 
-        auto status = node->InitContract();
-        if (!status.ok()) return status;
+    }
 
-        status = node->Open(streams_);
-        if (!status.ok()) return status;
+    // 4. Open calculators
+    for (auto& node : nodes_) {
+        auto status = node->Open(streams_);
+        if (!status.ok()) return fail(status);
+        ++opened;
     }
 
     is_open_ = true;

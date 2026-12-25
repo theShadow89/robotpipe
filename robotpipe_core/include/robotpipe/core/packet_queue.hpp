@@ -7,7 +7,10 @@
 #include <condition_variable>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <memory>
+#include <vector>
 
 namespace robotpipe::core {
 
@@ -27,12 +30,67 @@ public:
         Close();
     }
 
-    // Push with configured overflow policy
+    // Push with configured overflow policy. The packet is also delivered to every
+    // subscriber queue, so each reader of a stream sees all packets.
     Status Push(Packet packet) {
+        std::vector<std::shared_ptr<PacketQueue>> subscribers;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            subscribers = subscribers_;
+        }
+        if (subscribers.empty()) {
+            return PushLocal(std::move(packet));
+        }
+        auto status = PushLocal(packet);
+        for (const auto& subscriber : subscribers) {
+            auto sub_status = subscriber->Push(packet);
+            if (status.ok()) status = sub_status;
+        }
+        return status;
+    }
+
+    // Create an independent queue (same capacity and policy) receiving a copy of every
+    // future packet. With copy_backlog, packets already waiting here are copied too.
+    std::shared_ptr<PacketQueue> AddSubscriber(bool copy_backlog = false) {
+        auto subscriber = std::make_shared<PacketQueue>(max_capacity_, policy_);
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (copy_backlog) {
+            subscriber->queue_ = queue_;
+        }
+        subscriber->closed_ = closed_;
+        subscribers_.push_back(subscriber);
+        return subscriber;
+    }
+
+    [[nodiscard]] std::vector<std::shared_ptr<PacketQueue>> GetSubscribers() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return subscribers_;
+    }
+
+    // Make a closed queue usable again, discarding packets left over from the previous
+    // run. No-op when the queue is not closed.
+    void Reopen() {
+        std::vector<std::shared_ptr<PacketQueue>> subscribers;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (closed_) {
+                queue_.clear();
+                closed_ = false;
+            }
+            subscribers = subscribers_;
+        }
+        for (const auto& subscriber : subscribers) {
+            subscriber->Reopen();
+        }
+    }
+
+private:
+    Status PushLocal(Packet packet) {
         std::unique_lock<std::mutex> lock(mutex_);
         if (closed_) {
             return Status::FailedPrecondition("Cannot push to a closed PacketQueue.");
         }
+        ++push_count_;
 
         if (max_capacity_ > 0 && queue_.size() >= max_capacity_) {
             switch (policy_) {
@@ -73,6 +131,7 @@ public:
         return Status::Ok();
     }
 
+public:
     using OnPushCallback = std::function<void(const Packet&)>;
 
     void SetOnPushCallback(OnPushCallback cb) {
@@ -152,12 +211,17 @@ public:
     }
 
     void Close() {
+        std::vector<std::shared_ptr<PacketQueue>> subscribers;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             closed_ = true;
+            subscribers = subscribers_;
         }
         cv_not_empty_.notify_all();
         cv_not_full_.notify_all();
+        for (const auto& subscriber : subscribers) {
+            subscriber->Close();
+        }
     }
 
     void Clear() {
@@ -174,6 +238,12 @@ public:
     [[nodiscard]] bool Empty() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return queue_.empty();
+    }
+
+    // Packets offered to this queue since creation, including those dropped by the policy
+    [[nodiscard]] uint64_t PushCount() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return push_count_;
     }
 
     [[nodiscard]] size_t DroppedCount() const {
@@ -199,8 +269,10 @@ private:
     const OverflowPolicy policy_;
     bool closed_;
     size_t dropped_count_;
+    uint64_t push_count_{0};
 
     std::deque<Packet> queue_;
+    std::vector<std::shared_ptr<PacketQueue>> subscribers_;
     mutable std::mutex mutex_;
     std::condition_variable cv_not_empty_;
     std::condition_variable cv_not_full_;

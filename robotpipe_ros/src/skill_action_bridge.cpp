@@ -1,6 +1,7 @@
 #include "robotpipe/ros/skill_action_bridge.hpp"
 #include <cmath>
 #include <algorithm>
+#include <lifecycle_msgs/msg/state.hpp>
 
 namespace robotpipe::ros {
 
@@ -40,8 +41,14 @@ SkillActionBridge::~SkillActionBridge() {
 
 rclcpp_action::GoalResponse SkillActionBridge::HandleGoal(
     const rclcpp_action::GoalUUID& /*uuid*/,
-    std::shared_ptr<const ExecuteSkill::Goal> /*goal*/) {
-    if (is_active_.load()) {
+    std::shared_ptr<const ExecuteSkill::Goal> goal) {
+    if (goal->side_packet_keys.size() != goal->side_packet_values.size()) {
+        RCLCPP_WARN(runner_node_->get_logger(),
+                    "Rejecting new goal: side_packet_keys and side_packet_values differ in length.");
+        return rclcpp_action::GoalResponse::REJECT;
+    }
+    // Reserve the runner here, so that two goals cannot both be accepted
+    if (is_active_.exchange(true)) {
         RCLCPP_WARN(runner_node_->get_logger(),
                     "Rejecting new goal: another skill execution is currently in progress.");
         return rclcpp_action::GoalResponse::REJECT;
@@ -62,115 +69,156 @@ void SkillActionBridge::HandleAccepted(const std::shared_ptr<GoalHandleExecuteSk
     execution_thread_ = std::thread(&SkillActionBridge::ExecuteGoal, this, goal_handle);
 }
 
-void SkillActionBridge::ExecuteGoal(const std::shared_ptr<GoalHandleExecuteSkill>& goal_handle) {
-    is_active_.store(true);
-    auto start_time = std::chrono::steady_clock::now();
-    const auto goal = goal_handle->get_goal();
-
-    RCLCPP_INFO(runner_node_->get_logger(), "Starting execution for skill '%s'...", goal->skill_name.c_str());
-
-    // 1. Inject Side Packets from Goal parameters
-    size_t param_count = std::min(goal->side_packet_keys.size(), goal->side_packet_values.size());
-    for (size_t i = 0; i < param_count; ++i) {
-        const auto& key = goal->side_packet_keys[i];
-        const auto& val_str = goal->side_packet_values[i];
-
-        core::Packet packet;
-        try {
-            size_t idx = 0;
-            double d = std::stod(val_str, &idx);
-            if (idx == val_str.size()) {
-                if (val_str.find('.') == std::string::npos &&
-                    val_str.find('e') == std::string::npos &&
-                    val_str.find('E') == std::string::npos) {
-                    int64_t v = std::stoll(val_str);
-                    packet = core::Packet::MakeCopy<int64_t>(v, core::Timestamp::Unset());
-                } else {
-                    packet = core::Packet::MakeCopy<double>(d, core::Timestamp::Unset());
-                }
-            } else {
-                packet = core::Packet::MakeCopy<std::string>(val_str, core::Timestamp::Unset());
+core::Packet SkillActionBridge::ParseSidePacket(const std::string& text) {
+    try {
+        size_t idx = 0;
+        const double d = std::stod(text, &idx);
+        if (idx == text.size()) {
+            if (text.find_first_not_of("+-0123456789") == std::string::npos) {
+                return core::Packet::MakeCopy<int64_t>(std::stoll(text), core::Timestamp::Unset());
             }
-        } catch (...) {
-            packet = core::Packet::MakeCopy<std::string>(val_str, core::Timestamp::Unset());
+            return core::Packet::MakeCopy<double>(d, core::Timestamp::Unset());
         }
+    } catch (const std::exception&) {
+        // Not a number
+    }
+    if (text == "true" || text == "True" || text == "false" || text == "False") {
+        return core::Packet::MakeCopy<bool>(text == "true" || text == "True", core::Timestamp::Unset());
+    }
+    return core::Packet::MakeCopy<std::string>(text, core::Timestamp::Unset());
+}
 
-        auto slash_pos = key.find('/');
-        if (slash_pos != std::string::npos) {
-            std::string node_id = key.substr(0, slash_pos);
-            std::string tag = key.substr(slash_pos + 1);
-            runner_node_->GetGraph().SetSidePacket(node_id, tag, packet);
-        } else {
-            runner_node_->GetGraph().SetGlobalSidePacket(key, packet);
-        }
+uint8_t SkillActionBridge::WaitForPrimaryState() const {
+    using lifecycle_msgs::msg::State;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto id = runner_node_->get_current_state().id();
+    while (id > State::PRIMARY_STATE_FINALIZED && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        id = runner_node_->get_current_state().id();
+    }
+    return id;
+}
+
+std::string SkillActionBridge::PrepareRunner(const ExecuteSkill::Goal& goal) {
+    using lifecycle_msgs::msg::State;
+    auto state = [this]() { return runner_node_->get_current_state().id(); };
+
+    std::vector<SidePacketOverride> overrides;
+    for (size_t i = 0; i < goal.side_packet_keys.size(); ++i) {
+        const auto& key = goal.side_packet_keys[i];
+        const auto slash = key.find_first_of("/."); // As in skill.yaml, '.' also works
+        overrides.push_back(SidePacketOverride{
+            slash == std::string::npos ? "" : key.substr(0, slash),
+            slash == std::string::npos ? key : key.substr(slash + 1),
+            ParseSidePacket(goal.side_packet_values[i])});
     }
 
-    // 2. Lifecycle transitions: Unconfigured -> Inactive -> Active
-    auto current_id = runner_node_->get_current_state().id();
-    if (current_id == 1) { // PRIMARY_STATE_UNCONFIGURED
-        auto s = runner_node_->configure();
-        if (s.id() != 2) {
-            auto result = std::make_shared<ExecuteSkill::Result>();
-            result->success = false;
-            result->message = "Failed to configure SkillRunnerNode";
-            goal_handle->abort(result);
-            is_active_.store(false);
-            return;
-        }
+    const bool change_yaml = !goal.skill_yaml_path.empty() &&
+        goal.skill_yaml_path != runner_node_->get_parameter("skill_yaml_path").as_string();
+    if (change_yaml && runner_node_->HasInlineYaml()) {
+        return "skill_yaml_path cannot replace the inline YAML of this SkillRunnerNode";
     }
 
-    current_id = runner_node_->get_current_state().id();
-    if (current_id == 2) { // PRIMARY_STATE_INACTIVE
-        auto s = runner_node_->activate();
-        if (s.id() != 3) {
-            auto result = std::make_shared<ExecuteSkill::Result>();
-            result->success = false;
-            result->message = "Failed to activate SkillRunnerNode";
-            goal_handle->abort(result);
-            is_active_.store(false);
-            return;
+    // Parameters and topology can only change while the graph is not running
+    if (state() == State::PRIMARY_STATE_ACTIVE && (change_yaml || !overrides.empty())) {
+        runner_node_->deactivate();
+    }
+    if (change_yaml) {
+        if (state() == State::PRIMARY_STATE_INACTIVE) {
+            runner_node_->cleanup();
         }
+        runner_node_->set_parameter(rclcpp::Parameter("skill_yaml_path", goal.skill_yaml_path));
+    }
+    if (state() != State::PRIMARY_STATE_ACTIVE) {
+        runner_node_->SetSidePacketOverrides(std::move(overrides));
     }
 
-    // 3. Execution & Telemetry Loop
+    if (state() == State::PRIMARY_STATE_UNCONFIGURED &&
+        runner_node_->configure().id() != State::PRIMARY_STATE_INACTIVE) {
+        return runner_node_->GetLastError();
+    }
+    if (state() == State::PRIMARY_STATE_INACTIVE &&
+        runner_node_->activate().id() != State::PRIMARY_STATE_ACTIVE) {
+        return runner_node_->GetLastError();
+    }
+    return "";
+}
+
+void SkillActionBridge::ExecuteGoal(const std::shared_ptr<GoalHandleExecuteSkill>& goal_handle) {
+    const auto start_time = std::chrono::steady_clock::now();
+    const auto goal = goal_handle->get_goal();
+    const auto execution_id = rclcpp_action::to_string(goal_handle->get_goal_id());
+
+    // Stop the skill, restore its default parameters and accept new goals before
+    // publishing the result: a client may send the next goal as soon as it gets it.
+    enum class Outcome { kSucceeded, kAborted, kCanceled };
+    auto finish = [&](Outcome outcome, const std::string& message) {
+        if (WaitForPrimaryState() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) {
+            runner_node_->deactivate();
+            WaitForPrimaryState();
+        }
+        runner_node_->SetSidePacketOverrides({});
+        auto result = std::make_shared<ExecuteSkill::Result>();
+        result->success = outcome == Outcome::kSucceeded;
+        result->message = message + " (skill_execution_id: " + execution_id + ")";
+        result->execution_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start_time).count();
+        is_active_.store(false);
+        switch (outcome) {
+            case Outcome::kSucceeded: goal_handle->succeed(result); break;
+            case Outcome::kAborted: goal_handle->abort(result); break;
+            case Outcome::kCanceled: goal_handle->canceled(result); break;
+        }
+    };
+
+    RCLCPP_INFO(runner_node_->get_logger(), "Starting execution for skill '%s'... (skill_execution_id: %s)",
+                goal->skill_name.c_str(), execution_id.c_str());
+
+    // 1. Apply goal parameters and bring the runner to the active state
+    runner_node_->SetExecutionId(execution_id);
+    if (const auto error = PrepareRunner(*goal); !error.empty()) {
+        finish(Outcome::kAborted, error);
+        return;
+    }
+
+    // Own reader: the feedback stream may also feed a sink topic or another node
+    std::shared_ptr<core::PacketQueue> feedback_queue;
+    if (!options_.feedback_stream_name.empty()) {
+        feedback_queue = runner_node_->GetGraph().GetReader(
+            options_.feedback_stream_name, "action:" + options_.action_name);
+    }
+
+    // 2. Execution & Telemetry Loop
     int convergence_count = 0;
     while (rclcpp::ok() && is_active_.load()) {
         // A. Handle cancellation
         if (goal_handle->is_canceling()) {
-            runner_node_->deactivate();
-            auto result = std::make_shared<ExecuteSkill::Result>();
-            result->success = false;
-            result->message = "Goal canceled by client.";
-            result->execution_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - start_time).count();
-            goal_handle->canceled(result);
-            is_active_.store(false);
+            finish(Outcome::kCanceled, "Goal canceled by client.");
             return;
         }
 
-        // B. Handle timeout
+        // B. Handle a safety stop or an external deactivation
+        if (const auto fault = runner_node_->GetFault(); !fault.empty()) {
+            finish(Outcome::kAborted, "Safe stop: " + fault);
+            return;
+        }
+        if (runner_node_->get_current_state().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) {
+            finish(Outcome::kAborted, "Skill was deactivated.");
+            return;
+        }
+
+        // C. Handle timeout
         auto elapsed = std::chrono::steady_clock::now() - start_time;
         if (elapsed > options_.timeout) {
-            runner_node_->deactivate();
-            auto result = std::make_shared<ExecuteSkill::Result>();
-            result->success = false;
-            result->message = "Skill execution timed out.";
-            result->execution_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
-            goal_handle->abort(result);
-            is_active_.store(false);
+            finish(Outcome::kAborted, "Skill execution timed out.");
             return;
         }
 
-        // C. Fetch latest feedback telemetry packet
+        // D. Fetch latest feedback telemetry packet
         core::Packet latest_packet;
         bool has_packet = false;
-        if (!options_.feedback_stream_name.empty()) {
-            auto stream = runner_node_->GetGraph().GetStream(options_.feedback_stream_name);
-            if (stream) {
-                while (stream->Pop(latest_packet, std::chrono::milliseconds(0))) {
-                    has_packet = true;
-                }
-            }
+        while (feedback_queue && feedback_queue->TryPop(latest_packet)) {
+            has_packet = true;
         }
 
         auto feedback = std::make_shared<ExecuteSkill::Feedback>();
@@ -185,7 +233,7 @@ void SkillActionBridge::ExecuteGoal(const std::shared_ptr<GoalHandleExecuteSkill
 
         goal_handle->publish_feedback(feedback);
 
-        // D. Evaluate termination condition
+        // E. Evaluate termination condition
         bool terminated = false;
         bool success = false;
         std::string term_msg;
@@ -208,18 +256,7 @@ void SkillActionBridge::ExecuteGoal(const std::shared_ptr<GoalHandleExecuteSkill
         }
 
         if (terminated) {
-            runner_node_->deactivate();
-            auto result = std::make_shared<ExecuteSkill::Result>();
-            result->success = success;
-            result->message = term_msg;
-            result->execution_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - start_time).count();
-            if (success) {
-                goal_handle->succeed(result);
-            } else {
-                goal_handle->abort(result);
-            }
-            is_active_.store(false);
+            finish(success ? Outcome::kSucceeded : Outcome::kAborted, term_msg);
             return;
         }
 

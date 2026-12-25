@@ -37,6 +37,7 @@ public:
     }
 
     core::Status Open(core::CalculatorContext* ctx) override {
+        *this = GestureToTwistCalculator(); // Drop parameters of a previous run
         if (ctx->HasSidePacket("LINEAR_SPEED")) {
             linear_speed_ = ctx->SidePacket("LINEAR_SPEED").Get<double>();
         }

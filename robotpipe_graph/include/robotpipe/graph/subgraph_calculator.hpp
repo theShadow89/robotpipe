@@ -38,6 +38,7 @@ private:
     std::unordered_map<std::string, std::string> input_map_;
     std::unordered_map<std::string, std::string> output_map_;
     std::string subgraph_name_;
+    std::unordered_map<std::string, std::shared_ptr<core::PacketQueue>> output_readers_;
 };
 
 } // namespace robotpipe::graph

@@ -23,6 +23,7 @@ public:
     }
 
     core::Status Open(core::CalculatorContext* ctx) override {
+        *this = ObjectDetectorCalculator(); // Drop parameters of a previous run
         if (ctx->HasSidePacket("TARGET_LABEL")) {
             target_label_ = ctx->SidePacket("TARGET_LABEL").Get<std::string>();
         }

@@ -11,6 +11,9 @@
 #include <memory>
 #include <string>
 #include <atomic>
+#include <cstdint>
+#include <optional>
+#include <typeinfo>
 
 namespace robotpipe::ros {
 
@@ -28,6 +31,9 @@ public:
     virtual void Deactivate() = 0;
     [[nodiscard]] virtual const std::string& GetTopic() const noexcept = 0;
     [[nodiscard]] virtual const std::string& GetStreamName() const noexcept = 0;
+
+    // C++ type of the packets pushed to the stream, or nullptr to skip the type check
+    [[nodiscard]] virtual const std::type_info* MessageType() const noexcept { return nullptr; }
 };
 
 // Templated ROS 2 Subscriber -> Graph Input Stream Adapter
@@ -79,6 +85,7 @@ public:
 
     [[nodiscard]] const std::string& GetTopic() const noexcept override { return topic_; }
     [[nodiscard]] const std::string& GetStreamName() const noexcept override { return stream_name_; }
+    [[nodiscard]] const std::type_info* MessageType() const noexcept override { return &typeid(MsgT); }
 
 private:
     rclcpp_lifecycle::LifecycleNode* node_;
@@ -99,6 +106,16 @@ public:
     virtual void SpinOnce() = 0;
     [[nodiscard]] virtual const std::string& GetTopic() const noexcept = 0;
     [[nodiscard]] virtual const std::string& GetStreamName() const noexcept = 0;
+
+    // C++ type expected from the stream, or nullptr to skip the type check
+    [[nodiscard]] virtual const std::type_info* MessageType() const noexcept { return nullptr; }
+
+    // Safe stop: publish the message that brings the actuator to rest
+    [[nodiscard]] virtual bool SupportsSafeStop() const noexcept { return false; }
+    virtual void PublishSafeStop() {}
+
+    // Messages published from the stream so far, safe stops excluded
+    [[nodiscard]] virtual uint64_t PublishedCount() const noexcept { return 0; }
 };
 
 // Templated Graph Output Stream -> ROS 2 Publisher Adapter
@@ -109,12 +126,14 @@ public:
                    std::string topic,
                    std::string stream_name,
                    std::shared_ptr<core::PacketQueue> source_queue,
-                   rclcpp::QoS qos = rclcpp::QoS(10))
+                   rclcpp::QoS qos = rclcpp::QoS(10),
+                   std::optional<MsgT> safe_stop_message = std::nullopt)
         : node_(node),
           topic_(std::move(topic)),
           stream_name_(std::move(stream_name)),
           queue_(std::move(source_queue)),
           qos_(qos),
+          safe_stop_message_(std::move(safe_stop_message)),
           is_active_(false) {
         pub_ = node_->create_publisher<MsgT>(topic_, qos_);
     }
@@ -144,9 +163,21 @@ public:
             if (packet.ValidateType<MsgT>()) {
                 const auto& msg = packet.Get<MsgT>();
                 pub_->publish(msg);
+                ++published_count_;
             }
         }
     }
+
+    [[nodiscard]] bool SupportsSafeStop() const noexcept override { return safe_stop_message_.has_value(); }
+
+    void PublishSafeStop() override {
+        if (is_active_ && safe_stop_message_) {
+            pub_->publish(*safe_stop_message_);
+        }
+    }
+
+    [[nodiscard]] uint64_t PublishedCount() const noexcept override { return published_count_; }
+    [[nodiscard]] const std::type_info* MessageType() const noexcept override { return &typeid(MsgT); }
 
     [[nodiscard]] const std::string& GetTopic() const noexcept override { return topic_; }
     [[nodiscard]] const std::string& GetStreamName() const noexcept override { return stream_name_; }
@@ -157,7 +188,9 @@ private:
     std::string stream_name_;
     std::shared_ptr<core::PacketQueue> queue_;
     rclcpp::QoS qos_;
+    std::optional<MsgT> safe_stop_message_;
     std::atomic<bool> is_active_;
+    std::atomic<uint64_t> published_count_{0};
     typename rclcpp_lifecycle::LifecyclePublisher<MsgT>::SharedPtr pub_;
 };
 
