@@ -99,6 +99,8 @@ void BindGraph(py::module_& m) {
         .def_readonly("min_execution_time_ns", &NodeTelemetry::min_execution_time_ns)
         .def_readonly("max_execution_time_ns", &NodeTelemetry::max_execution_time_ns)
         .def_readonly("last_input_timestamp", &NodeTelemetry::last_input_timestamp)
+        .def_readonly("error_count", &NodeTelemetry::error_count)
+        .def_readonly("last_error", &NodeTelemetry::last_error)
         .def("MeanExecutionTimeUs", &NodeTelemetry::MeanExecutionTimeUs)
         .def("LastExecutionTimeUs", &NodeTelemetry::LastExecutionTimeUs)
         .def("MinExecutionTimeUs", &NodeTelemetry::MinExecutionTimeUs)
@@ -157,9 +159,11 @@ void BindGraph(py::module_& m) {
         .def("Has", &CalculatorRegistry::Has, py::arg("name"))
         .def("GetRegisteredNames", &CalculatorRegistry::GetRegisteredNames)
         .def("Register", [](CalculatorRegistry& reg, const std::string& name, py::function factory) {
-            return reg.Register(name, [factory]() -> std::unique_ptr<Calculator> {
+            // The registry outlives the interpreter: releasing the function there would crash
+            const py::handle callable = factory.inc_ref();
+            return reg.Register(name, [callable]() -> std::unique_ptr<Calculator> {
                 py::gil_scoped_acquire acquire;
-                auto obj = factory();
+                auto obj = callable();
                 return std::make_unique<PyCalculatorAdapter>(obj);
             });
         }, py::arg("name"), py::arg("factory"));

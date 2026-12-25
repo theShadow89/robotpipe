@@ -41,6 +41,7 @@ core::Status YoloDetectorCalculator::InitContract(core::CalculatorContract* cont
 }
 
 core::Status YoloDetectorCalculator::Open(core::CalculatorContext* ctx) {
+    *this = YoloDetectorCalculator(); // Drop parameters of a previous run
     if (ctx->HasSidePacket("BACKEND")) {
         backend_ = ctx->SidePacket("BACKEND").Get<std::string>();
     }

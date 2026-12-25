@@ -9,6 +9,11 @@ public:
     explicit LatestOnlyHandler(std::string trigger_tag, bool require_all_auxiliary = false)
         : trigger_tag_(std::move(trigger_tag)), require_all_auxiliary_(require_all_auxiliary) {}
 
+    void ClearStreams() override {
+        InputStreamHandler::ClearStreams();
+        latest_.clear();
+    }
+
     void SetTriggerTag(const std::string& tag) {
         trigger_tag_ = tag;
     }
@@ -29,7 +34,7 @@ public:
 
         if (require_all_auxiliary_) {
             for (const auto& tag : stream_tags_) {
-                if (tag == trigger_tag_) continue;
+                if (tag == trigger_tag_ || latest_.contains(tag)) continue;
                 auto q = GetQueue(tag);
                 if (!q || q->Empty()) {
                     return false;
@@ -61,22 +66,22 @@ public:
             auto q = GetQueue(tag);
             if (!q) continue;
 
-            Packet best_packet;
             Packet candidate;
 
             // Advance through queue while packets are older than or equal to trigger_ts
             while (q->Peek(candidate)) {
                 if (candidate.GetTimestamp() <= trigger_ts) {
-                    q->Pop(best_packet); // pop candidate into best_packet
+                    q->TryPop(latest_[tag]);
                 } else {
                     // candidate timestamp > trigger_ts: do not pop, future cycles will use it
                     break;
                 }
             }
 
-            // If we found a valid historical packet <= trigger_ts, supply it
-            if (!best_packet.IsEmpty()) {
-                ctx->SetInput(tag, std::move(best_packet));
+            // Supply the most recent packet <= trigger_ts, holding it across triggers
+            // until a newer one arrives
+            if (auto it = latest_.find(tag); it != latest_.end() && !it->second.IsEmpty()) {
+                ctx->SetInput(tag, it->second);
             } else if (q->Peek(candidate)) {
                 // If all available packets in the queue are slightly newer than trigger_ts,
                 // fallback to peeking the closest future packet without popping it
@@ -90,6 +95,7 @@ public:
 private:
     std::string trigger_tag_;
     bool require_all_auxiliary_;
+    std::unordered_map<std::string, Packet> latest_;
 };
 
 } // namespace robotpipe::core

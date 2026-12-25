@@ -35,3 +35,21 @@ gtest_discover_tests(test_skill_action_bridge
     PROPERTIES
         ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/robotpipe_msgs:$ENV{LD_LIBRARY_PATH}"
 )
+
+foreach(name IN ITEMS test_skill_manifest test_safety_watchdog)
+    add_executable(${name} ${name}.cpp)
+    target_link_libraries(${name}
+        PRIVATE
+            robotpipe_ros
+            GTest::gtest_main
+    )
+    set_target_properties(${name} PROPERTIES
+        BUILD_RPATH "${CMAKE_BINARY_DIR}/robotpipe_msgs"
+    )
+    # Tests of one executable share topics: ctest must not run them in parallel
+    gtest_discover_tests(${name}
+        PROPERTIES
+            RESOURCE_LOCK skill_test_topics
+            ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/robotpipe_msgs:$ENV{LD_LIBRARY_PATH}"
+    )
+endforeach()

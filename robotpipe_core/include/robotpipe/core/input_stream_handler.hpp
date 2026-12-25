@@ -20,6 +20,12 @@ public:
         stream_tags_.push_back(tag);
     }
 
+    // Detach all streams and drop any state retained from a previous run.
+    virtual void ClearStreams() {
+        queues_.clear();
+        stream_tags_.clear();
+    }
+
     [[nodiscard]] virtual bool IsReady() = 0;
 
     virtual Status FillInputSet(SimpleCalculatorContext* ctx) = 0;

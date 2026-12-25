@@ -17,6 +17,8 @@ struct NodeTelemetry {
     uint64_t min_execution_time_ns{0};
     uint64_t max_execution_time_ns{0};
     core::Timestamp last_input_timestamp{core::Timestamp::Unset()};
+    uint64_t error_count{0};      // Process() failures, including thrown exceptions
+    std::string last_error;
 
     [[nodiscard]] double MeanExecutionTimeUs() const noexcept {
         if (execution_count == 0) return 0.0;

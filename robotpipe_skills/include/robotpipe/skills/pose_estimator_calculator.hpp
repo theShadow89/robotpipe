@@ -33,6 +33,7 @@ public:
     }
 
     core::Status Open(core::CalculatorContext* ctx) override {
+        *this = PoseEstimatorCalculator(); // Drop parameters of a previous run
         if (ctx->HasSidePacket("FX")) fx_ = ctx->SidePacket("FX").Get<double>();
         if (ctx->HasSidePacket("FY")) fy_ = ctx->SidePacket("FY").Get<double>();
         if (ctx->HasSidePacket("CX")) cx_ = ctx->SidePacket("CX").Get<double>();

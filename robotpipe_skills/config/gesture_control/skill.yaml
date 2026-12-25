@@ -1,0 +1,33 @@
+# Drives the robot with hand gestures seen by the camera.
+#   ros2 run robotpipe robotpipe_skill_runner --ros-args -p skill_yaml_path:=robotpipe_skills/gesture_control
+skill_name: "gesture_control"
+version: "1.0.0"
+pipeline: "pipeline.yaml"
+libraries: ["robotpipe_skills"]
+
+# Override with: -p skill_parameters.<key>:=<value>
+# Nodes inside a subgraph are addressed as <subgraph node>.<inner node>.<TAG>
+parameters:
+  perception_stage.gesture_detector.MIN_AREA: 1200.0 # pixels
+  perception_stage.gesture_detector.SEGMENTATION_MODE: "dark"
+
+  control_stage.gesture_mapper.LINEAR_SPEED: 0.4 # m/s
+  control_stage.gesture_mapper.ANGULAR_SPEED: 1.0 # rad/s
+  control_stage.gesture_mapper.MIN_CONFIDENCE: 0.5
+
+ros_bindings:
+  sources:
+    - stream: "camera_frames"
+      topic: "/camera/image_raw"
+      msg_type: "sensor_msgs/msg/Image"
+      qos: "sensor_data"
+  sinks:
+    - stream: "robot_cmd_vel"
+      topic: "/cmd_vel"
+      msg_type: "geometry_msgs/msg/Twist"
+      safe_stop_value: "zero"
+      command_timeout_ms: 500 # Frames missing: stop before the input timeout expires
+
+safety:
+  input_timeout_ms: 2000 # Camera silent: stop and deactivate the skill
+  diagnostics_rate_hz: 2.0

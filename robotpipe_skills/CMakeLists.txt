@@ -63,6 +63,16 @@ install(TARGETS visual_servoing_node gesture_control_node
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config launch worlds DESTINATION share/robotpipe_skills)
 
+# Lets the runner find these skills as robotpipe_skills/<skill>
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/skill_index"
+"visual_servoing share/robotpipe_skills/config/visual_servoing/skill.yaml
+gesture_control share/robotpipe_skills/config/gesture_control/skill.yaml
+")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/skill_index"
+    DESTINATION share/ament_index/resource_index/robotpipe_skills
+    RENAME robotpipe_skills
+)
+
 if(ROBOTPIPE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

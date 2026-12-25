@@ -20,6 +20,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # Build options
+# Skill packages register their Calculators by being loaded at runtime, so every library
+# must share one CalculatorRegistry: this requires shared libraries.
+option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 option(ROBOTPIPE_BUILD_TESTS "Build RobotPipe unit tests" ON)
 
 if(ROBOTPIPE_BUILD_TESTS)

@@ -40,6 +40,7 @@ public:
     }
 
     core::Status Open(core::CalculatorContext* ctx) override {
+        *this = VisualInertialFusionCalculator(); // Drop parameters of a previous run
         if (ctx->HasSidePacket("WORLD_FRAME_ID")) {
             world_frame_id_ = ctx->SidePacket("WORLD_FRAME_ID").Get<std::string>();
         }

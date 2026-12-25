@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 import robotpipe as rp
 
@@ -58,3 +61,10 @@ def test_python_subclassed_calculator():
     assert out_p.GetTimestamp().Nanoseconds() == 100
 
     graph.Stop()
+
+def test_registered_calculator_does_not_crash_at_exit():
+    code = (
+        "import robotpipe as rp\n"
+        "rp.CalculatorRegistry.Instance().Register('ExitTest', lambda: None)\n"
+    )
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

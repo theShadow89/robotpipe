@@ -57,6 +57,14 @@ private:
 
     void HandleAccepted(const std::shared_ptr<GoalHandleExecuteSkill> goal_handle);
 
+    static core::Packet ParseSidePacket(const std::string& text);
+
+    // Apply goal parameters and activate the runner. Returns an error message, or "".
+    std::string PrepareRunner(const ExecuteSkill::Goal& goal);
+
+    // Wait for a transition started by another thread. Returns the resulting state id.
+    uint8_t WaitForPrimaryState() const;
+
     void ExecuteGoal(const std::shared_ptr<GoalHandleExecuteSkill>& goal_handle);
 
     SkillRunnerNode* runner_node_{nullptr};

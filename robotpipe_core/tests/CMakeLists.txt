@@ -13,6 +13,7 @@ add_executable(test_robotpipe_core
     test_packet.cpp
     test_calculator.cpp
     test_packet_queue.cpp
+    test_packet_queue_fanout.cpp
     test_sync_handlers.cpp
 )
 

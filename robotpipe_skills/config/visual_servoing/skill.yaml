@@ -1,0 +1,43 @@
+# Drives the robot to a set distance from a target seen by the camera.
+#   ros2 run robotpipe robotpipe_skill_runner --ros-args -p skill_yaml_path:=robotpipe_skills/visual_servoing
+skill_name: "visual_servoing"
+version: "1.0.0"
+pipeline: "pipeline.yaml"
+libraries: ["robotpipe_skills"]
+
+# Override with: -p skill_parameters.<key>:=<value>
+parameters:
+  yolo_detector.BACKEND: "auto" # Uses MODEL_PATH (ONNX) when set, else the color detector
+  yolo_detector.MODEL_PATH: ""
+  yolo_detector.TARGET_LABEL: "target_cylinder"
+  yolo_detector.TARGET_COLOR: "red" # red, green, blue or yellow
+  yolo_detector.CONFIDENCE_THRESHOLD: 0.45
+
+  # Camera intrinsics (pixels) and real width of the target (meters)
+  pose_estimator.FX: 525.0
+  pose_estimator.FY: 525.0
+  pose_estimator.CX: 320.0
+  pose_estimator.CY: 240.0
+  pose_estimator.REAL_OBJECT_WIDTH: 0.30
+  pose_estimator.FRAME_ID: "camera_optical_frame"
+
+  visual_servoing.DESIRED_DISTANCE: 0.8 # meters
+  visual_servoing.KP_LINEAR: 1.0
+  visual_servoing.KP_ANGULAR: 1.5
+
+ros_bindings:
+  sources:
+    - stream: "camera_frames"
+      topic: "/camera/image_raw"
+      msg_type: "sensor_msgs/msg/Image"
+      qos: "sensor_data"
+  sinks:
+    - stream: "robot_cmd_vel"
+      topic: "/cmd_vel"
+      msg_type: "geometry_msgs/msg/Twist"
+      safe_stop_value: "zero"
+      command_timeout_ms: 500 # Target lost: stop, and resume when it is seen again
+
+safety:
+  input_timeout_ms: 2000 # Camera silent: stop and deactivate the skill
+  diagnostics_rate_hz: 2.0
