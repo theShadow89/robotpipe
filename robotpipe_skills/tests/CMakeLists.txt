@@ -38,7 +38,9 @@ target_link_libraries(test_real_sensor_integration
 )
 
 add_test(NAME real_sensor_integration_test COMMAND test_real_sensor_integration)
-gtest_discover_tests(test_real_sensor_integration)
+# Both registrations run the same tests, which share topics and files
+set_tests_properties(real_sensor_integration_test PROPERTIES RESOURCE_LOCK real_sensor_integration)
+gtest_discover_tests(test_real_sensor_integration PROPERTIES RESOURCE_LOCK real_sensor_integration)
 
 add_executable(test_gesture_robot_control
     test_gesture_robot_control.cpp
@@ -51,7 +53,9 @@ target_link_libraries(test_gesture_robot_control
 )
 
 add_test(NAME gesture_robot_control_test COMMAND test_gesture_robot_control)
-gtest_discover_tests(test_gesture_robot_control)
+# Both registrations run the same tests, which share topics and files
+set_tests_properties(gesture_robot_control_test PROPERTIES RESOURCE_LOCK gesture_robot_control)
+gtest_discover_tests(test_gesture_robot_control PROPERTIES RESOURCE_LOCK gesture_robot_control)
 
 add_executable(test_visual_inertial_fusion
     test_visual_inertial_fusion.cpp

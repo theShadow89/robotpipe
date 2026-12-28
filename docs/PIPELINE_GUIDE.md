@@ -39,6 +39,8 @@ Ogni nodo dichiara come sincronizzare i propri stream di ingresso:
 | `ApproximateTimeSync` | Abbina pacchetti entro una finestra temporale di tolleranza | `slop_ms: 20` | Fusione **Camera (30 Hz) + IMU (100 Hz)** |
 | `LatestOnly` | Uno stream `trigger` scatena l'esecuzione; gli altri forniscono l'ultimo valore | `trigger: "IMAGE"` | Controllo con stato giunti o odometria asincrona |
 
+Una `sync_policy` o una `policy` di stream sconosciuta fa fallire il caricamento. Le `policy` valide sono `DropOldest` (predefinita), `DropNewest` e `Block`.
+
 ### 1.3 Scrivere una Pipeline in YAML
 
 #### Struttura base
@@ -378,6 +380,14 @@ ros2 run robotpipe robotpipe_skill_runner --ros-args \
 > [!WARNING]
 > Sono modificabili solo i parametri elencati in `parameters` del `skill.yaml`. Un altro nome passato con `-p` viene ignorato senza errori.
 
+Per provare `visual_servoing` in simulazione, senza robot, installa `ros-jazzy-ros-gz` ed esegui il comando qui sotto. Con `headless:=true` Gazebo parte senza finestra.
+
+```bash
+ros2 launch robotpipe_skills visual_servoing_sim.launch.py
+```
+
+`visual_servoing` riconosce il bersaglio dal colore. Per usare un modello ONNX aggiungi `-p skill_parameters.yolo_detector.MODEL_PATH:=<file>` e scegli la classe con `yolo_detector.TARGET_CLASS_ID`. Sono supportati i formati di YOLOv5 e YOLOv8 (anche v9 e 11), riconosciuti in automatico; `yolo_detector.MODEL_FORMAT` li impone. I modelli con soppressione dei duplicati integrata, come YOLOv10, non sono supportati.
+
 Skill fornite con RobotPipe:
 
 | Skill | Cosa fa | File |
@@ -407,12 +417,14 @@ ros_bindings:
       topic: "/front_camera/image"
       msg_type: "sensor_msgs/msg/Image"
       qos: "sensor_data"
+      max_age_ms: 500
   sinks:
     - stream: "robot_cmd_vel"
       topic: "/robot/cmd_vel"
       msg_type: "geometry_msgs/msg/Twist"
       safe_stop_value: "zero"
       command_timeout_ms: 500
+      max_age_ms: 500
 
 safety:
   input_timeout_ms: 2000
@@ -429,8 +441,9 @@ action:
 | `pipeline` | Obbligatorio. Percorso relativo a `skill.yaml`, assoluto, oppure `package://<pacchetto>/<percorso>`. |
 | `libraries` | Librerie da caricare prima della Pipeline, con i `Calculator` o i tipi ROS della Skill. `foo` indica `libfoo.so`; un nome con `/` è un percorso. |
 | `parameters` | Valori predefiniti dei side packet. La chiave è `<nodo>.<TAG>`, `<nodo subgraph>.<nodo interno>.<TAG>`, oppure `<TAG>` per tutti i nodi. |
-| `ros_bindings.sources` | Topic in ingresso. `required: false` esclude il topic da `input_timeout_ms`. |
+| `ros_bindings.sources` | Topic in ingresso. `required: false` esclude il topic da `input_timeout_ms`; `max_age_ms` scarta i messaggi vecchi. |
 | `ros_bindings.sinks` | Topic in uscita, con le eventuali regole di arresto. |
+| `required_transforms` | Trasformate TF senza le quali la Skill non parte (vedi [2.3](#23-sicurezza)). |
 | `safety` | Controlli durante l'esecuzione (vedi [2.3](#23-sicurezza)). |
 | `action` | Facoltativo: espone la Skill come action (vedi [2.4](#24-usare-la-skill-da-un-orchestratore)). |
 
@@ -452,13 +465,38 @@ Lo stream deve trasportare lo stesso tipo di messaggio del topic. Per esempio, u
 - parametri che nessun `Calculator` accetta;
 - errori nel grafo.
 
+**All'attivazione** la Skill non parte se:
+
+- i nodi già presenti su un topic obbligatorio in ingresso, o su un topic in uscita, usano tutti un altro tipo di messaggio (per esempio `TwistStamped` invece di `Twist`) o un QoS incompatibile;
+- manca una trasformata TF elencata in `required_transforms`. La Skill la attende per `safety.transform_timeout_ms` (predefinito: 10 secondi).
+
+```yaml
+required_transforms:
+  - {from: "camera_optical_frame", to: "base_link"}
+```
+
+Il controllo TF verifica che i due frame siano collegati, non che la posizione della camera sia giusta. Se un nodo incompatibile compare dopo l'avvio, il runner lo segnala nei log e nel motivo dell'arresto.
+
 **Durante l'esecuzione** ogni controllo si attiva solo se ne imposti il tempo limite:
 
 | Impostazione | Quando interviene | Effetto |
 |---|---|---|
+| `max_age_ms` (nel source) | Un messaggio ha un timestamp più vecchio del limite, o altrettanto nel futuro | Scarta il messaggio, che non conta come ricevuto. |
+| `max_age_ms` (nel sink) | Un comando deriva da dati più vecchi del limite, per esempio perché il detector è lento | Scarta il comando. |
 | `command_timeout_ms` (nel sink) | Non arrivano nuovi comandi, per esempio perché il bersaglio è uscito dall'immagine | Pubblica zero. La Skill resta attiva e riprende al comando successivo. |
-| `safety.input_timeout_ms` | Un ingresso obbligatorio tace, anche subito dopo l'avvio | Pubblica zero e disattiva la Skill. |
+| `safety.input_timeout_ms` | Un ingresso obbligatorio smette di arrivare | Pubblica zero e disattiva la Skill. |
+| `safety.startup_timeout_ms` | Dopo l'avvio non arriva ancora nessun ingresso. Vale solo con `input_timeout_ms`; predefinito: 10 secondi, `0` per attendere senza limite | Pubblica zero e disattiva la Skill. |
 | `safety.sync_stall_timeout_ms` | Un nodo con più ingressi riceve pacchetti ma non riesce ad abbinarli | Pubblica zero e disattiva la Skill. |
+
+`max_age_ms` confronta il timestamp dei messaggi con l'orologio del runner:
+
+- se camera e runner sono su computer diversi, sincronizza gli orologi (per esempio con `chrony`), altrimenti i messaggi vengono scartati;
+- in simulazione avvia il runner con `use_sim_time:=true`;
+- nel source serve un messaggio con `header`. Se il driver lascia il timestamp a zero, l'età non è verificabile e il runner lo segnala.
+
+Da solo `max_age_ms` non ferma il robot: abbinalo a `command_timeout_ms`, che pubblica zero quando i comandi vengono scartati.
+
+Collegarsi a un topic può richiedere qualche secondo: per questo l'avvio ha un limite proprio. Dal primo messaggio ricevuto, su qualsiasi ingresso, vale `input_timeout_ms` per tutti gli ingressi obbligatori.
 
 `safe_stop_value: "zero"` fa pubblicare il valore zero anche quando la Skill viene disattivata o il runner termina con Ctrl+C. È disponibile per `Twist` e `Float64`. Se manca, l'ultimo comando resta in vigore e il runner lo segnala con un avviso.
 
@@ -696,5 +734,7 @@ Puoi confrontare [`gesture_robot_control.yaml`](../robotpipe_skills/config/gestu
 
 1. Imposta `safe_stop_value: "zero"` su ogni comando di velocità.
 2. Imposta `command_timeout_ms` e `input_timeout_ms` in base alla frequenza reale dei sensori.
-3. Elenca in `parameters` tutto ciò che cambia da un robot all'altro.
-4. Prova sul robot l'arresto: copri la camera, scollegala e premi Ctrl+C.
+3. Imposta `max_age_ms` su camera e comandi, e tieni sincronizzati gli orologi.
+4. Dichiara in `required_transforms` i frame TF che servono alla Skill.
+5. Elenca in `parameters` tutto ciò che cambia da un robot all'altro.
+6. Prova sul robot l'arresto: copri la camera, scollegala e premi Ctrl+C.

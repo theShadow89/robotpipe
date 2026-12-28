@@ -21,11 +21,13 @@ ros_bindings:
       topic: "/camera/image_raw"
       msg_type: "sensor_msgs/msg/Image"
       qos: "sensor_data"
+      max_age_ms: 500 # Ignore late images; needs synchronized clocks
   sinks:
     - stream: "robot_cmd_vel"
       topic: "/cmd_vel"
       msg_type: "geometry_msgs/msg/Twist"
       safe_stop_value: "zero"
+      max_age_ms: 500 # Ignore commands computed from late images
       command_timeout_ms: 500 # Frames missing: stop before the input timeout expires
 
 safety:

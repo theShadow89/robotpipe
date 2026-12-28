@@ -30,6 +30,7 @@ public:
         std::string skill_name;
         SafetyConfig safety;
         std::vector<std::string> required_streams; // Subject to input_timeout_ms
+        std::vector<std::string> optional_streams; // Other inputs that can move the robot
         std::chrono::milliseconds check_period{50};
     };
 
@@ -56,6 +57,7 @@ private:
     struct WatchedInput {
         std::string stream;
         std::shared_ptr<core::PacketQueue> queue;
+        bool required{true};
         uint64_t push_count{0};
         Clock::time_point last_push;
     };
@@ -82,6 +84,8 @@ private:
 
     std::string execution_id_;
     std::vector<WatchedInput> inputs_;
+    Clock::time_point started_;
+    bool input_seen_{false}; // Since Start(), on any input
     std::vector<WatchedNode> sync_nodes_;
     uint64_t reported_errors_{0};
 

@@ -15,6 +15,13 @@
 #include <string>
 #include <unordered_map>
 
+namespace tf2 {
+class BufferCore;
+}
+namespace tf2_ros {
+class TransformListener;
+}
+
 namespace robotpipe::ros {
 
 using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
@@ -121,9 +128,16 @@ private:
     core::Status CreateManifestBridges();
     core::Status CheckBoundaryTypes() const;
     core::Status CheckSidePacketTargets() const;
+    core::Status WaitForTransforms() const;
+    // Problem of a bound topic whose peers are known but all incompatible, e.g. for their
+    // QoS; empty if none. Peers can still appear later.
+    template <typename Binding>
+    std::string FindTopicProblem(const Binding& binding, bool is_source);
+    std::vector<std::string> FindTopicProblems(bool include_optional);
+    void ReportTopicProblems();
     void CreateWatchdog();
     void CheckCommandTimeouts();
-    void HandleFault(const std::string& reason);
+    void HandleFault(const std::string& cause);
     void StopOutputs();
     void SpinSinks();
     void ReportNodeErrors();
@@ -152,6 +166,10 @@ private:
     bool outputs_enabled_{false};
     std::vector<SinkSafety> safe_sinks_;
     std::unique_ptr<SafetyWatchdog> watchdog_;
+
+    std::unique_ptr<tf2::BufferCore> tf_buffer_; // Only with required_transforms
+    std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
+    std::vector<std::string> reported_topic_problems_;
 
     mutable std::mutex info_mutex_;
     std::string execution_id_;

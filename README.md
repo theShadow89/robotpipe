@@ -54,7 +54,7 @@ Robotics applications frequently suffer from tight coupling between sensor drive
 - 🔄 **Decoupled Logic & Middleware** — `Calculator` nodes have zero `rclcpp` dependencies; ROS 2 topics (`Image`, `Imu`, `Twist`, `ExecuteSkill` actions) attach at the boundary, declared in `skill.yaml`.
 - ⏱️ **Deterministic Sensor Fusion** — Built-in policies (`ExactTimeSync`, `ApproximateTimeSync`, `LatestOnly`, `PassThrough`) handle heterogeneous rates (e.g., 30 Hz Camera + 100 Hz IMU) without custom ring buffers.
 - 🧩 **Hierarchical Composition** — Encapsulate perception and control stages into reusable `SubgraphCalculator` blocks (inline or external YAML files).
-- 🛡️ **Safety Checks** — Topics, message types, parameters and the graph are validated before activation. At runtime, configurable timeouts publish a zero command when inputs or commands stop arriving.
+- 🛡️ **Safety Checks** — Topics, message types, parameters and the graph are validated before activation, together with the QoS of connected nodes and required TF transforms. At runtime, late data is discarded and configurable timeouts publish a zero command when inputs or commands stop arriving.
 - 📦 **Installable Skills** — A Skill is a regular ROS 2 package, found by name and run without writing a C++ `main()`.
 - 📼 **Deterministic Record & Replay** — Capture input or internal streams (`.rprec`) and replay them bit-for-bit offline.
 
@@ -176,7 +176,18 @@ ros2 run robotpipe robotpipe_skill_runner --ros-args \
   -r /cmd_vel:=/robot/cmd_vel
 ```
 
-The camera must already be publishing: these Skills stop and deactivate after 2 seconds without images. Start them again with `ros2 lifecycle set /robotpipe_skill_runner activate`.
+These Skills stop and deactivate if no image arrives within 10 seconds of starting, or if the camera then goes silent for 2 seconds. Start them again with `ros2 lifecycle set /robotpipe_skill_runner activate`. They also ignore images more than 500 ms old, so the clocks of the camera and of the runner must be synchronized.
+
+### Try it in Gazebo
+
+A simulated robot drives up to a red cylinder and stops 0.8 m from it. No ONNX model is needed: the target is found by color.
+
+```bash
+sudo apt install ros-jazzy-ros-gz
+ros2 launch robotpipe_skills visual_servoing_sim.launch.py
+```
+
+Add `headless:=true` to run without a window.
 
 ---
 
@@ -207,6 +218,7 @@ ros_bindings:
       msg_type: "geometry_msgs/msg/Twist"
       safe_stop_value: "zero"  # Published when the Skill stops
       command_timeout_ms: 500  # ...or when no new command arrives
+      max_age_ms: 500          # Drop commands computed from late images
 
 safety:
   input_timeout_ms: 2000 # Camera silent: stop and deactivate

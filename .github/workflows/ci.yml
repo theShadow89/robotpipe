@@ -25,7 +25,8 @@ jobs:
           apt-get update && apt-get install -y --no-install-recommends \
             cmake ninja-build python3-pip python3-pytest pybind11-dev \
             libyaml-cpp-dev libopencv-dev \
-            ros-jazzy-cv-bridge ros-jazzy-sensor-msgs ros-jazzy-geometry-msgs
+            ros-jazzy-cv-bridge ros-jazzy-sensor-msgs ros-jazzy-geometry-msgs \
+            ros-jazzy-tf2-ros
 
       - name: Build and run CTest + pytest
         run: |

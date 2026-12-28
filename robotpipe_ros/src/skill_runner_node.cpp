@@ -3,12 +3,15 @@
 #include "robotpipe/ros/ros_bridge_registry.hpp"
 
 #include <lifecycle_msgs/msg/state.hpp>
+#include <tf2/buffer_core.h>
+#include <tf2_ros/transform_listener.h>
 #include <dlfcn.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <random>
+#include <thread>
 #include <typeinfo>
 #include <utility>
 
@@ -29,6 +32,20 @@ std::string GenerateUuid() {
 
 rclcpp::QoS ToQos(const std::string& name) {
     return name == "sensor_data" ? rclcpp::QoS(rclcpp::SensorDataQoS()) : rclcpp::QoS(10);
+}
+
+// Not rclcpp::qos_check_compatible(): it takes the infinite deadline and liveliness of a
+// discovered peer for requirements that a default publisher does not meet
+std::string QosConflict(const rclcpp::QoS& publisher, const rclcpp::QoS& subscriber) {
+    if (publisher.reliability() == rclcpp::ReliabilityPolicy::BestEffort &&
+        subscriber.reliability() == rclcpp::ReliabilityPolicy::Reliable) {
+        return "the publisher is best effort, the subscriber requires reliable delivery";
+    }
+    if (publisher.durability() == rclcpp::DurabilityPolicy::Volatile &&
+        subscriber.durability() == rclcpp::DurabilityPolicy::TransientLocal) {
+        return "the publisher is volatile, the subscriber requires transient local";
+    }
+    return "";
 }
 
 // "<node>.<TAG>" addresses one node, "<TAG>" all of them
@@ -142,6 +159,11 @@ CallbackReturn SkillRunnerNode::on_configure(const rclcpp_lifecycle::State& /*st
         return Fail("Cannot configure skill: " + status.ToString());
     }
     CreateWatchdog();
+    if (!manifest_.required_transforms.empty()) {
+        // With its own thread, so that activation can wait for it
+        tf_buffer_ = std::make_unique<tf2::BufferCore>();
+        tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, true);
+    }
 
     RCLCPP_INFO(this->get_logger(), "SkillRunnerNode configured successfully. (%zu nodes, %zu streams)",
                 graph_.NodeCount(), graph_.StreamCount());
@@ -249,6 +271,10 @@ core::Status SkillRunnerNode::CreateManifestBridges() {
             return core::Status::NotFound("Source topic '" + binding.topic + "' has unsupported msg_type '" +
                                           binding.msg_type + "'");
         }
+        if (binding.max_age_ms > 0 && !source->SetMaxAge(std::chrono::milliseconds(binding.max_age_ms))) {
+            return core::Status::InvalidArgument("Source topic '" + binding.topic + "': max_age_ms needs a message "
+                                                 "with a header, '" + binding.msg_type + "' has none");
+        }
         source_adapters_.push_back(std::move(source));
     }
 
@@ -263,6 +289,9 @@ core::Status SkillRunnerNode::CreateManifestBridges() {
         if (!sink) {
             return core::Status::NotFound("Sink topic '" + binding.topic + "' has unsupported msg_type '" +
                                           binding.msg_type + "'");
+        }
+        if (binding.max_age_ms > 0 && !sink->SetMaxAge(std::chrono::milliseconds(binding.max_age_ms))) {
+            return core::Status::InvalidArgument("Sink topic '" + binding.topic + "' does not support max_age_ms");
         }
         if (binding.safe_stop) {
             if (!sink->SupportsSafeStop()) {
@@ -317,6 +346,67 @@ core::Status SkillRunnerNode::CheckSidePacketTargets() const {
     return core::Status::Ok();
 }
 
+core::Status SkillRunnerNode::WaitForTransforms() const {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(manifest_.safety.transform_timeout_ms);
+    for (const auto& item : manifest_.required_transforms) {
+        std::string error;
+        while (!tf_buffer_->canTransform(item.target_frame, item.source_frame, tf2::TimePointZero, &error)) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return core::Status::NotFound("Required transform from '" + item.source_frame + "' to '" +
+                                              item.target_frame + "' is not available: " + error);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            error.clear();
+        }
+    }
+    return core::Status::Ok();
+}
+
+template <typename Binding>
+std::string SkillRunnerNode::FindTopicProblem(const Binding& binding, bool is_source) {
+    const auto topic = this->get_node_topics_interface()->resolve_topic_name(binding.topic);
+    const auto peers = is_source ? this->get_publishers_info_by_topic(topic)
+                                 : this->get_subscriptions_info_by_topic(topic);
+    const auto qos = ToQos(binding.qos);
+    std::string problem;
+    for (const auto& peer : peers) {
+        const std::string who = std::string(is_source ? "publisher" : "subscriber") + " '" + peer.node_name() + "'";
+        if (peer.topic_type() != binding.msg_type) {
+            problem = who + " uses type " + peer.topic_type() + " instead of " + binding.msg_type;
+            continue;
+        }
+        const auto reason = is_source ? QosConflict(peer.qos_profile(), qos) : QosConflict(qos, peer.qos_profile());
+        if (reason.empty()) return "";
+        problem = who + " has an incompatible QoS: " + reason;
+    }
+    return problem.empty() ? "" : "Topic '" + topic + "': " + problem;
+}
+
+std::vector<std::string> SkillRunnerNode::FindTopicProblems(bool include_optional) {
+    std::vector<std::string> problems;
+    auto add = [&problems](std::string problem) {
+        if (!problem.empty()) problems.push_back(std::move(problem));
+    };
+    for (const auto& source : manifest_.sources) {
+        if (source.required || include_optional) add(FindTopicProblem(source, true));
+    }
+    for (const auto& sink : manifest_.sinks) add(FindTopicProblem(sink, false));
+    return problems;
+}
+
+// Peers discovered after the activation
+void SkillRunnerNode::ReportTopicProblems() {
+    auto problems = FindTopicProblems(true);
+    for (const auto& problem : problems) {
+        if (std::find(reported_topic_problems_.begin(), reported_topic_problems_.end(), problem) ==
+            reported_topic_problems_.end()) {
+            RCLCPP_ERROR(this->get_logger(), "%s", problem.c_str());
+        }
+    }
+    reported_topic_problems_ = std::move(problems);
+}
+
 void SkillRunnerNode::CreateWatchdog() {
     if (!graph_from_yaml_ || manifest_.is_legacy) return;
 
@@ -324,7 +414,7 @@ void SkillRunnerNode::CreateWatchdog() {
     options.skill_name = manifest_.skill_name;
     options.safety = manifest_.safety;
     for (const auto& source : manifest_.sources) {
-        if (source.required) options.required_streams.push_back(source.stream);
+        (source.required ? options.required_streams : options.optional_streams).push_back(source.stream);
     }
 
     // React within a fraction of the shortest timeout
@@ -333,6 +423,7 @@ void SkillRunnerNode::CreateWatchdog() {
         if (ms > 0) shortest = std::min(shortest, std::chrono::milliseconds(ms));
     };
     consider(manifest_.safety.input_timeout_ms);
+    if (manifest_.safety.input_timeout_ms > 0) consider(manifest_.safety.startup_timeout_ms);
     consider(manifest_.safety.sync_stall_timeout_ms);
     for (const auto& sink : manifest_.sinks) consider(sink.command_timeout_ms);
     options.check_period = std::max(shortest / 5, std::chrono::milliseconds(5));
@@ -345,6 +436,15 @@ void SkillRunnerNode::CreateWatchdog() {
 
 CallbackReturn SkillRunnerNode::on_activate(const rclcpp_lifecycle::State& /*state*/) {
     RCLCPP_INFO(this->get_logger(), "Activating SkillRunnerNode...");
+
+    // 0. Refuse to move a robot that is not set up as the skill expects
+    reported_topic_problems_.clear();
+    if (const auto problems = FindTopicProblems(false); !problems.empty()) {
+        return Fail(problems.front());
+    }
+    if (const auto status = WaitForTransforms(); !status.ok()) {
+        return Fail(status.ToString());
+    }
 
     // 1. Calculators read side packets when opened: reopen the graph if they changed
     if (overrides_dirty_) {
@@ -397,7 +497,10 @@ CallbackReturn SkillRunnerNode::on_activate(const rclcpp_lifecycle::State& /*sta
     }
 
     // 4. Start timers for flushing output sinks and reporting node failures
-    error_report_timer_ = this->create_wall_timer(std::chrono::seconds(1), [this]() { ReportNodeErrors(); });
+    error_report_timer_ = this->create_wall_timer(std::chrono::seconds(1), [this]() {
+        ReportNodeErrors();
+        ReportTopicProblems();
+    });
     auto period_ns = static_cast<int64_t>(1e9 / sink_rate_hz_);
     sink_timer_ = this->create_wall_timer(
         std::chrono::nanoseconds(period_ns),
@@ -463,6 +566,8 @@ CallbackReturn SkillRunnerNode::on_shutdown(const rclcpp_lifecycle::State& /*sta
     fault_timer_.reset();
     sink_timer_.reset();
     error_report_timer_.reset();
+    tf_listener_.reset();
+    tf_buffer_.reset();
     graph_.Stop();
     safe_sinks_.clear();
     source_adapters_.clear();
@@ -496,6 +601,8 @@ core::Status SkillRunnerNode::ApplySidePacketOverrides() {
 // on_configure() parses it again; one built programmatically by the user is kept.
 void SkillRunnerNode::ReleaseGraph() {
     watchdog_.reset();
+    tf_listener_.reset();
+    tf_buffer_.reset();
     graph_.Stop();
     safe_sinks_.clear();
     source_adapters_.clear();
@@ -526,8 +633,20 @@ void SkillRunnerNode::StopOutputs() {
     }
 }
 
-void SkillRunnerNode::HandleFault(const std::string& reason) {
+void SkillRunnerNode::HandleFault(const std::string& cause) {
     StopOutputs();
+
+    // Say why an input seems silent
+    std::string reason = cause;
+    for (const auto& source : source_adapters_) {
+        if (const auto count = source->DiscardedCount(); count > 0) {
+            reason += "; " + std::to_string(count) + " messages of '" + source->GetTopic() +
+                      "' discarded because of max_age_ms";
+        }
+    }
+    for (const auto& problem : FindTopicProblems(true)) {
+        reason += "; " + problem;
+    }
     {
         std::lock_guard<std::mutex> lock(info_mutex_);
         fault_ = reason;

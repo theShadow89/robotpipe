@@ -10,6 +10,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(tf2_ros REQUIRED)
 
 rosidl_get_typesupport_target(robotpipe_msgs_typesupport_target robotpipe_msgs "rosidl_typesupport_cpp")
 
@@ -47,6 +48,7 @@ target_link_libraries(robotpipe_ros
         ${diagnostic_msgs_TARGETS}
     PRIVATE
         ament_index_cpp::ament_index_cpp
+        tf2_ros::tf2_ros
         ${CMAKE_DL_LIBS}
 )
 

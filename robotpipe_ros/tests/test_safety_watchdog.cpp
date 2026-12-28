@@ -90,6 +90,36 @@ TEST_F(SafetyWatchdogTest, InputTimeoutStopsRobotAndReportsError) {
     EXPECT_NE(message_.find("'speed'"), std::string::npos);
 }
 
+TEST_F(SafetyWatchdogTest, FirstInputHasItsOwnTimeout) {
+    Launch(Bindings() + "safety: {input_timeout_ms: 100, startup_timeout_ms: 1500}\n", kPipeline);
+    std::this_thread::sleep_for(500ms); // Well beyond input_timeout_ms
+    EXPECT_EQ(State(), "active") << runner_->GetFault();
+    EXPECT_TRUE(Commands().empty());
+
+    EXPECT_TRUE(WaitFor([&]() { return State() == "inactive"; }));
+    EXPECT_NE(runner_->GetFault().find("1500 ms"), std::string::npos) << runner_->GetFault();
+}
+
+TEST_F(SafetyWatchdogTest, StartupTimeoutEndsWithTheFirstInput) {
+    // 'speed' drives the robot while the required 'ref' never arrives
+    const std::string skill = R"(
+skill_name: TestSkill
+pipeline: pipeline.yaml
+ros_bindings:
+  sources:
+    - {stream: speed, topic: /test/speed, msg_type: std_msgs/msg/Float64, required: false}
+    - {stream: ref, topic: /test/ref, msg_type: std_msgs/msg/Float64}
+  sinks:
+    - {stream: cmd, topic: /test/cmd, msg_type: geometry_msgs/msg/Twist, safe_stop_value: zero}
+safety: {input_timeout_ms: 200, startup_timeout_ms: 60000}
+)";
+    Launch(skill, kPipeline);
+    EXPECT_TRUE(WaitFor([&]() { Publish(1.0); std::this_thread::sleep_for(10ms); return State() == "inactive"; }));
+    EXPECT_NE(runner_->GetFault().find("'ref'"), std::string::npos) << runner_->GetFault();
+    EXPECT_NE(runner_->GetFault().find("200 ms"), std::string::npos) << runner_->GetFault();
+    EXPECT_TRUE(WaitFor([&]() { return LastCommandIs(0.0); }));
+}
+
 TEST_F(SafetyWatchdogTest, SyncStallIsDetectedWhileInputsKeepArriving) {
     Launch(Bindings() + "safety: {input_timeout_ms: 2000, sync_stall_timeout_ms: 200}\n", kSyncPipeline);
     EXPECT_TRUE(WaitFor([&]() { Publish(1.0); return State() == "inactive"; }));

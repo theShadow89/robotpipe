@@ -9,6 +9,8 @@ libraries: ["robotpipe_skills"]
 parameters:
   yolo_detector.BACKEND: "auto" # Uses MODEL_PATH (ONNX) when set, else the color detector
   yolo_detector.MODEL_PATH: ""
+  yolo_detector.MODEL_FORMAT: "auto" # auto, yolov5 or yolov8 (also v9 and 11)
+  yolo_detector.TARGET_CLASS_ID: -1 # Class index of the model, -1 for any
   yolo_detector.TARGET_LABEL: "target_cylinder"
   yolo_detector.TARGET_COLOR: "red" # red, green, blue or yellow
   yolo_detector.CONFIDENCE_THRESHOLD: 0.45
@@ -25,17 +27,23 @@ parameters:
   visual_servoing.KP_LINEAR: 1.0
   visual_servoing.KP_ANGULAR: 1.5
 
+# Start only if the camera is connected to the robot in TF. Uncomment with your frame names:
+# required_transforms:
+#   - {from: "camera_optical_frame", to: "base_link"}
+
 ros_bindings:
   sources:
     - stream: "camera_frames"
       topic: "/camera/image_raw"
       msg_type: "sensor_msgs/msg/Image"
       qos: "sensor_data"
+      max_age_ms: 500 # Ignore late images; needs synchronized clocks
   sinks:
     - stream: "robot_cmd_vel"
       topic: "/cmd_vel"
       msg_type: "geometry_msgs/msg/Twist"
       safe_stop_value: "zero"
+      max_age_ms: 500 # Ignore commands computed from late images
       command_timeout_ms: 500 # Target lost: stop, and resume when it is seen again
 
 safety:

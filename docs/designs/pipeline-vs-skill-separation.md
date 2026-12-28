@@ -2,7 +2,7 @@
 
 * **Author:** Stefano
 * **Date:** 2026-12-13
-* **Status:** Superseded by the approved design, [`pipeline-vs-skill-separation-design.md`](pipeline-vs-skill-separation-design.md), and implemented except for TF frame checks
+* **Status:** Superseded by the approved design, [`pipeline-vs-skill-separation-design.md`](pipeline-vs-skill-separation-design.md), and implemented
 
 ## Overview
 

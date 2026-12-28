@@ -72,10 +72,20 @@
           <geometry><box><size>0.4 0.3 0.15</size></box></geometry>
           <material><ambient>0.2 0.3 0.7 1</ambient><diffuse>0.2 0.3 0.7 1</diffuse></material>
         </visual>
+        <!-- Front caster: without it the chassis drags on the ground and cannot turn -->
+        <collision name="caster_collision">
+          <pose>0.15 0 -0.05 0 0 0</pose>
+          <geometry><sphere><radius>0.05</radius></sphere></geometry>
+          <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="caster_visual">
+          <pose>0.15 0 -0.05 0 0 0</pose>
+          <geometry><sphere><radius>0.05</radius></sphere></geometry>
+        </visual>
         <sensor name="rgb_camera" type="camera">
           <pose>0.2 0 0.15 0 0 0</pose>
           <camera>
-            <horizontal_fov>1.047</horizontal_fov>
+            <horizontal_fov>1.0944</horizontal_fov> <!-- FX = 525 px, as in skill.yaml -->
             <image><width>640</width><height>480</height><format>R8G8B8</format></image>
             <clip><near>0.1</near><far>20.0</far></clip>
           </camera>

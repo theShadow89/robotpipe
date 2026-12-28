@@ -36,7 +36,7 @@ gtest_discover_tests(test_skill_action_bridge
         ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/robotpipe_msgs:$ENV{LD_LIBRARY_PATH}"
 )
 
-foreach(name IN ITEMS test_skill_manifest test_safety_watchdog)
+foreach(name IN ITEMS test_skill_manifest test_safety_watchdog test_skill_preflight)
     add_executable(${name} ${name}.cpp)
     target_link_libraries(${name}
         PRIVATE
@@ -53,3 +53,4 @@ foreach(name IN ITEMS test_skill_manifest test_safety_watchdog)
             ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/robotpipe_msgs:$ENV{LD_LIBRARY_PATH}"
     )
 endforeach()
+target_link_libraries(test_skill_preflight PRIVATE tf2_ros::tf2_ros)
