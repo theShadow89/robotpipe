@@ -109,7 +109,7 @@ SkillManifest ParseManifest(const YAML::Node& root, const std::string& base_dir)
     }
 
     CheckKeys(root, "skill.yaml", {"skill_name", "version", "pipeline", "libraries", "parameters",
-                                   "ros_bindings", "safety", "action"});
+                                   "ros_bindings", "required_transforms", "safety", "action"});
     m.pipeline_path = ResolveRelative(Required(root, "skill.yaml", "pipeline"), base_dir);
 
     for (const auto& lib : root["libraries"]) {
@@ -130,18 +130,20 @@ SkillManifest ParseManifest(const YAML::Node& root, const std::string& base_dir)
         CheckKeys(bindings, "ros_bindings", {"sources", "sinks"});
         for (const auto& src : bindings["sources"]) {
             const std::string where = "ros_bindings.sources";
-            CheckKeys(src, where, {"stream", "topic", "msg_type", "qos", "required"});
+            CheckKeys(src, where, {"stream", "topic", "msg_type", "qos", "required", "max_age_ms"});
             RosSourceBinding b;
             b.stream = Required(src, where, "stream");
             b.topic = Required(src, where, "topic");
             b.msg_type = Required(src, where, "msg_type");
             ParseQos(src, where, b.qos);
             Optional(src, "required", b.required);
+            NonNegative(src, where, "max_age_ms", b.max_age_ms);
             m.sources.push_back(std::move(b));
         }
         for (const auto& sink : bindings["sinks"]) {
             const std::string where = "ros_bindings.sinks";
-            CheckKeys(sink, where, {"stream", "topic", "msg_type", "qos", "safe_stop_value", "command_timeout_ms"});
+            CheckKeys(sink, where, {"stream", "topic", "msg_type", "qos", "safe_stop_value", "command_timeout_ms",
+                                    "max_age_ms"});
             RosSinkBinding b;
             b.stream = Required(sink, where, "stream");
             b.topic = Required(sink, where, "topic");
@@ -154,6 +156,7 @@ SkillManifest ParseManifest(const YAML::Node& root, const std::string& base_dir)
                 b.safe_stop = true;
             }
             NonNegative(sink, where, "command_timeout_ms", b.command_timeout_ms);
+            NonNegative(sink, where, "max_age_ms", b.max_age_ms);
             if (b.command_timeout_ms > 0 && !b.safe_stop) {
                 throw std::invalid_argument("'command_timeout_ms' of topic '" + b.topic +
                                             "' requires 'safe_stop_value'");
@@ -162,10 +165,19 @@ SkillManifest ParseManifest(const YAML::Node& root, const std::string& base_dir)
         }
     }
 
+    for (const auto& it : root["required_transforms"]) {
+        const std::string where = "required_transforms";
+        CheckKeys(it, where, {"from", "to"});
+        m.required_transforms.push_back({Required(it, where, "from"), Required(it, where, "to")});
+    }
+
     if (const auto s = root["safety"]) {
-        CheckKeys(s, "safety", {"input_timeout_ms", "sync_stall_timeout_ms", "diagnostics_rate_hz"});
+        CheckKeys(s, "safety", {"input_timeout_ms", "startup_timeout_ms", "sync_stall_timeout_ms",
+                                "transform_timeout_ms", "diagnostics_rate_hz"});
         NonNegative(s, "safety", "input_timeout_ms", m.safety.input_timeout_ms);
+        NonNegative(s, "safety", "startup_timeout_ms", m.safety.startup_timeout_ms);
         NonNegative(s, "safety", "sync_stall_timeout_ms", m.safety.sync_stall_timeout_ms);
+        NonNegative(s, "safety", "transform_timeout_ms", m.safety.transform_timeout_ms);
         NonNegative(s, "safety", "diagnostics_rate_hz", m.safety.diagnostics_rate_hz);
     }
 

@@ -5,6 +5,7 @@
 #include "robotpipe/ros/skill_runner_node.hpp"
 #include "robotpipe/skills/bounding_box.hpp"
 #include "robotpipe/skills/register_skills.hpp"
+#include "robotpipe/skills/yolo_detector_calculator.hpp"
 
 #include <cv_bridge/cv_bridge.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
@@ -122,6 +123,34 @@ nodes:
     EXPECT_EQ(telemetry.nodes.at("pose_estimator").execution_count, 1u);
 
     graph.Stop();
+}
+
+// 80 classes (COCO), one object of class 7 with confidence 0.9
+TEST(YoloDecoderTest, ReadsBothLayouts) {
+    const int v5_size[] = {1, 25200, 85};
+    cv::Mat v5(3, v5_size, CV_32F, cv::Scalar(0));
+    const float box[] = {320, 240, 100, 50};
+    for (int i = 0; i < 4; ++i) v5.at<float>(0, 1000, i) = box[i];
+    v5.at<float>(0, 1000, 4) = 1.0f;
+    v5.at<float>(0, 1000, 5 + 7) = 0.9f;
+
+    const int v8_size[] = {1, 84, 8400};
+    cv::Mat v8(3, v8_size, CV_32F, cv::Scalar(0));
+    for (int i = 0; i < 4; ++i) v8.at<float>(0, i, 1000) = box[i];
+    v8.at<float>(0, 4 + 7, 1000) = 0.9f;
+
+    for (const auto& [output, format] : {std::pair{v5, YoloFormat::kAuto}, {v5, YoloFormat::kYoloV5},
+                                         {v8, YoloFormat::kAuto}, {v8, YoloFormat::kYoloV8}}) {
+        const auto found = DecodeYoloOutput(output, format, 0.45f);
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_FLOAT_EQ(found[0].cx, 320.0f);
+        EXPECT_FLOAT_EQ(found[0].h, 50.0f);
+        EXPECT_FLOAT_EQ(found[0].confidence, 0.9f);
+        EXPECT_EQ(found[0].class_id, 7);
+        EXPECT_EQ(DecodeYoloOutput(output, format, 0.45f, 7).size(), 1u);
+        EXPECT_TRUE(DecodeYoloOutput(output, format, 0.45f, 6).empty());
+        EXPECT_TRUE(DecodeYoloOutput(output, format, 0.95f).empty());
+    }
 }
 
 TEST(RealSensorIntegrationTest, MissingOnnxModelFailsCleanly) {

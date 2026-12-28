@@ -16,6 +16,7 @@ struct RosSourceBinding {
     std::string msg_type;
     std::string qos{"default"}; // "default" or "sensor_data"
     bool required{true};        // Subject to safety.input_timeout_ms
+    int64_t max_age_ms{0};      // Discard messages stamped longer ago than this; 0 = disabled
 };
 
 struct RosSinkBinding {
@@ -25,12 +26,21 @@ struct RosSinkBinding {
     std::string qos{"default"};
     bool safe_stop{false};         // "safe_stop_value: zero": publish it on deactivation/fault
     int64_t command_timeout_ms{0}; // Safe stop when no new command arrives; 0 = disabled
+    int64_t max_age_ms{0};         // Discard results computed from inputs older than this; 0 = disabled
 };
 
 struct SafetyConfig {
     int64_t input_timeout_ms{0};      // 0 = disabled
+    int64_t startup_timeout_ms{10000}; // Replaces it until the first input arrives; 0 = wait forever
     int64_t sync_stall_timeout_ms{0}; // 0 = disabled
+    int64_t transform_timeout_ms{10000}; // How long activation waits for required_transforms
     double diagnostics_rate_hz{2.0};
+};
+
+// The skill only starts if TF can transform from source_frame to target_frame
+struct RequiredTransform {
+    std::string source_frame;
+    std::string target_frame;
 };
 
 // Exposes the skill through the ExecuteSkill action
@@ -57,6 +67,7 @@ struct SkillManifest {
     std::unordered_map<std::string, core::Packet> parameters;
     std::vector<RosSourceBinding> sources;
     std::vector<RosSinkBinding> sinks;
+    std::vector<RequiredTransform> required_transforms;
     SafetyConfig safety;
     std::optional<ActionBinding> action;
 };

@@ -68,13 +68,19 @@ void SafetyWatchdog::Start(const std::string& execution_id) {
     stop_ = false;
 
     const auto now = Clock::now();
+    started_ = now;
+    input_seen_ = false;
     inputs_.clear();
-    for (const auto& stream : options_.required_streams) {
-        if (auto queue = graph_.GetStream(stream)) {
-            const auto count = queue->PushCount();
-            inputs_.push_back({stream, std::move(queue), count, now});
+    auto watch = [&](const std::vector<std::string>& streams, bool required) {
+        for (const auto& stream : streams) {
+            if (auto queue = graph_.GetStream(stream)) {
+                const auto count = queue->PushCount();
+                inputs_.push_back({stream, std::move(queue), required, count, now});
+            }
         }
-    }
+    };
+    watch(options_.required_streams, true);
+    watch(options_.optional_streams, false);
     sync_nodes_.clear();
     CollectSyncNodes(graph_, "");
 
@@ -122,14 +128,26 @@ std::string SafetyWatchdog::FindFault(Clock::time_point now) {
     const auto& safety = options_.safety;
 
     if (safety.input_timeout_ms > 0) {
+        const bool was_waiting = !input_seen_;
         for (auto& input : inputs_) {
-            const auto count = input.queue->PushCount();
-            if (count != input.push_count) {
+            if (const auto count = input.queue->PushCount(); count != input.push_count) {
                 input.push_count = count;
                 input.last_push = now;
-            } else if (now - input.last_push > std::chrono::milliseconds(safety.input_timeout_ms)) {
+                input_seen_ = true;
+            }
+        }
+        if (was_waiting && input_seen_) {
+            for (auto& input : inputs_) input.last_push = now;
+        }
+
+        // Connecting to a topic can take seconds. Without any input the robot gets no command,
+        // so waiting longer is safe; from the first input on, all of them must keep arriving.
+        const auto limit_ms = input_seen_ ? safety.input_timeout_ms : safety.startup_timeout_ms;
+        for (const auto& input : inputs_) {
+            if (!input.required || limit_ms == 0) continue;
+            if (now - (input_seen_ ? input.last_push : started_) > std::chrono::milliseconds(limit_ms)) {
                 return "input stream '" + input.stream + "' received nothing for more than " +
-                       std::to_string(safety.input_timeout_ms) + " ms";
+                       std::to_string(limit_ms) + " ms";
             }
         }
     }

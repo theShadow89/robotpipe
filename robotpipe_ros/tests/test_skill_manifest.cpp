@@ -45,6 +45,7 @@ action: {name: go, feedback_stream: err, timeout_ms: 1000}
     EXPECT_TRUE(m.sinks[0].safe_stop);
     EXPECT_EQ(m.sinks[0].command_timeout_ms, 200);
     EXPECT_EQ(m.safety.input_timeout_ms, 500);
+    EXPECT_EQ(m.safety.startup_timeout_ms, 10000);
     EXPECT_EQ(m.safety.sync_stall_timeout_ms, 800);
     ASSERT_TRUE(m.action.has_value());
     EXPECT_EQ(m.action->feedback_stream, "err");
@@ -54,9 +55,12 @@ TEST_F(SkillManifestTest, RejectsInvalidManifests) {
     const std::vector<std::pair<std::string, std::string>> cases = {
         {Bindings() + "saftey: {input_timeout_ms: 5}\n", "saftey"},
         {Bindings() + "safety: {input_timeout_ms: -5}\n", "input_timeout_ms"},
+        {Bindings() + "safety: {startup_timeout_ms: -5}\n", "startup_timeout_ms"},
         {Bindings("safe_stop_value: 3"), "safe_stop_value"},
         {Bindings("command_timeout_ms: 100"), "requires 'safe_stop_value'"},
         {Bindings("qos: reliable"), "qos"},
+        {Bindings("max_age_ms: -1"), "max_age_ms"},
+        {Bindings() + "required_transforms: [{from: camera}]\n", "'to'"},
         {"skill_name: X\nros_bindings: {}\n", "pipeline"},
         {"pipeline: p.yaml\nstreams: []\n", "belong"},
     };

@@ -67,3 +67,28 @@ nodes:
     EXPECT_EQ(out.GetTimestamp(), t1);
     EXPECT_EQ(out.Get<int>(), 70);
 }
+
+TEST(YamlParserTest, UnknownPoliciesAreRejected) {
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"streams: [{name: s, policy: DropOldset}]\n", "DropOldset"},
+        {"streams: [{name: s}]\nsubgraphs: {inner: {streams: [{name: x, policy: drop}]}}\n"
+         "nodes: [{id: n, subgraph: inner}]\n", "'x'"},
+        {"nodes: [{id: fusion, subgraph: inner, sync_policy: AproximateTimeSync}]\nsubgraphs: {inner: {}}\n",
+         "'fusion'"},
+    };
+    for (const auto& [yaml, expected] : cases) {
+        Graph graph;
+        const auto status = YamlParser::ParseString(yaml, graph);
+        EXPECT_FALSE(status.ok()) << yaml;
+        EXPECT_NE(status.ToString().find(expected), std::string::npos) << status.ToString();
+    }
+    for (const std::string policy : {"DropOldest", "DropNewest", "Block"}) {
+        Graph graph;
+        EXPECT_TRUE(YamlParser::ParseString("streams: [{name: s, policy: " + policy + "}]\n", graph).ok());
+    }
+    for (const std::string policy : {"PassThrough", "ExactTimeSync", "ApproximateTimeSync", "LatestOnly"}) {
+        Graph graph;
+        EXPECT_TRUE(YamlParser::ParseString("subgraphs: {inner: {}}\nnodes: [{id: n, subgraph: inner, sync_policy: " +
+                                            policy + "}]\n", graph).ok());
+    }
+}

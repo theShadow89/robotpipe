@@ -11,6 +11,36 @@
 
 namespace robotpipe::skills {
 
+std::vector<YoloCandidate> DecodeYoloOutput(const cv::Mat& output, YoloFormat format,
+                                            float min_confidence, int class_id) {
+    // Drop the batch dimension
+    cv::Mat det = output.dims == 3 ? output.reshape(1, output.size[1]) : output;
+    if (format == YoloFormat::kAuto) {
+        // There are far more candidates than attributes. A 5-column [N, 5] output has no room
+        // for both objectness and a class score.
+        format = det.rows < det.cols || det.cols == 5 ? YoloFormat::kYoloV8 : YoloFormat::kYoloV5;
+        if (det.rows < det.cols) det = det.t();
+    } else if (format == YoloFormat::kYoloV8) {
+        det = det.t();
+    }
+
+    const int first_class = format == YoloFormat::kYoloV5 ? 5 : 4;
+    std::vector<YoloCandidate> candidates;
+    if (det.cols <= first_class) return candidates;
+
+    for (int i = 0; i < det.rows; ++i) {
+        const float* data = det.ptr<float>(i);
+        const float* best = std::max_element(data + first_class, data + det.cols);
+        YoloCandidate c{data[0], data[1], data[2], data[3], *best,
+                        static_cast<int>(best - data) - first_class};
+        if (format == YoloFormat::kYoloV5) c.confidence *= data[4];
+        if (c.confidence >= min_confidence && (class_id < 0 || c.class_id == class_id)) {
+            candidates.push_back(c);
+        }
+    }
+    return candidates;
+}
+
 core::Status YoloDetectorCalculator::InitContract(core::CalculatorContract* contract) {
     auto s1 = contract->AddInput<sensor_msgs::msg::Image>("IMAGE");
     if (!s1.ok()) return s1;
@@ -36,6 +66,8 @@ core::Status YoloDetectorCalculator::InitContract(core::CalculatorContract* cont
     if (!s10.ok()) return s10;
     auto s11 = contract->AddSidePacket<int>("TARGET_CLASS_ID", true);
     if (!s11.ok()) return s11;
+    auto s12 = contract->AddSidePacket<std::string>("MODEL_FORMAT", true);
+    if (!s12.ok()) return s12;
 
     return core::Status::Ok();
 }
@@ -47,6 +79,17 @@ core::Status YoloDetectorCalculator::Open(core::CalculatorContext* ctx) {
     }
     if (ctx->HasSidePacket("MODEL_PATH")) {
         model_path_ = ctx->SidePacket("MODEL_PATH").Get<std::string>();
+    }
+    if (ctx->HasSidePacket("MODEL_FORMAT")) {
+        const auto& format = ctx->SidePacket("MODEL_FORMAT").Get<std::string>();
+        if (format == "yolov5") {
+            model_format_ = YoloFormat::kYoloV5;
+        } else if (format == "yolov8") {
+            model_format_ = YoloFormat::kYoloV8;
+        } else if (format != "auto") {
+            return core::Status::InvalidArgument("Unknown YoloDetectorCalculator MODEL_FORMAT: " + format +
+                                                 " (expected auto, yolov5 or yolov8)");
+        }
     }
     if (ctx->HasSidePacket("TARGET_LABEL")) {
         target_label_ = ctx->SidePacket("TARGET_LABEL").Get<std::string>();
@@ -139,72 +182,16 @@ bool YoloDetectorCalculator::DetectOnnx(const cv::Mat& bgr_frame, BoundingBox& o
     const float x_factor = static_cast<float>(bgr_frame.cols) / static_cast<float>(input_width_);
     const float y_factor = static_cast<float>(bgr_frame.rows) / static_cast<float>(input_height_);
 
-    // Normalize output tensor to [num_proposals, attributes]
-    cv::Mat det = outputs[0];
-    if (det.dims == 3) {
-        int d1 = det.size[1];
-        int d2 = det.size[2];
-        det = det.reshape(1, d1);
-        // YOLOv8 exports [1, 4+C, N] where d1 < d2; transpose to [N, 4+C]
-        if (d1 < d2) {
-            cv::transpose(det, det);
-        }
-    }
-
-    const int rows = det.rows;
-    const int cols = det.cols;
-    if (cols < 5) {
-        return false;
-    }
-
-    // Heuristic: YOLOv5 has objectness at col 4 + class scores at [5..cols-1] (cols >= 6)
-    // YOLOv8 has no objectness column: [cx, cy, w, h, class_0, ..., class_{C-1}]
-    const bool has_objectness = (cols > 5 && det.size[1] >= 6);
-
     std::vector<cv::Rect> boxes;
     std::vector<float> confidences;
-    std::vector<int> class_ids;
-
-    for (int i = 0; i < rows; ++i) {
-        const float* data = det.ptr<float>(i);
-
-        float obj_conf = 1.0f;
-        int class_offset = 4;
-        if (has_objectness) {
-            obj_conf = data[4];
-            if (obj_conf < static_cast<float>(conf_threshold_)) {
-                continue;
-            }
-            class_offset = 5;
-        }
-
-        int best_class = 0;
-        float best_score = 0.0f;
-        for (int c = class_offset; c < cols; ++c) {
-            if (data[c] > best_score) {
-                best_score = data[c];
-                best_class = c - class_offset;
-            }
-        }
-
-        float confidence = obj_conf * best_score;
-        if (confidence < static_cast<float>(conf_threshold_)) {
-            continue;
-        }
-        if (target_class_id_ >= 0 && best_class != target_class_id_) {
-            continue;
-        }
-
-        float cx = data[0] * x_factor;
-        float cy = data[1] * y_factor;
-        float w = data[2] * x_factor;
-        float h = data[3] * y_factor;
-
-        int left = static_cast<int>(std::round(cx - 0.5f * w));
-        int top = static_cast<int>(std::round(cy - 0.5f * h));
-        boxes.emplace_back(left, top, static_cast<int>(std::round(w)), static_cast<int>(std::round(h)));
-        confidences.push_back(confidence);
-        class_ids.push_back(best_class);
+    for (const auto& c : DecodeYoloOutput(outputs[0], model_format_, static_cast<float>(conf_threshold_),
+                                          target_class_id_)) {
+        const float w = c.w * x_factor;
+        const float h = c.h * y_factor;
+        boxes.emplace_back(static_cast<int>(std::round(c.cx * x_factor - 0.5f * w)),
+                           static_cast<int>(std::round(c.cy * y_factor - 0.5f * h)),
+                           static_cast<int>(std::round(w)), static_cast<int>(std::round(h)));
+        confidences.push_back(c.confidence);
     }
 
     if (boxes.empty()) {

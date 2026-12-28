@@ -8,6 +8,7 @@
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
 #include <filesystem>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
@@ -15,10 +16,13 @@ namespace robotpipe::graph {
 
 namespace {
 
-core::OverflowPolicy ParseOverflowPolicy(const std::string& str) {
+// A misspelled policy must not silently become the default one
+core::OverflowPolicy ParseOverflowPolicy(const std::string& str, const std::string& stream) {
+    if (str == "DropOldest") return core::OverflowPolicy::kDropOldest;
     if (str == "DropNewest") return core::OverflowPolicy::kDropNewest;
     if (str == "Block") return core::OverflowPolicy::kBlock;
-    return core::OverflowPolicy::kDropOldest; // Default
+    throw std::invalid_argument("unknown policy '" + str + "' of stream '" + stream +
+                                "' (expected DropOldest, DropNewest or Block)");
 }
 
 core::Packet ParseScalarPacket(const YAML::Node& val_node) {
@@ -55,7 +59,12 @@ std::unique_ptr<core::InputStreamHandler> CreateHandler(const YAML::Node& node_y
         std::string trigger_tag = node_yml["trigger"] ? node_yml["trigger"].as<std::string>() : "";
         return std::make_unique<core::LatestOnlyHandler>(trigger_tag);
     }
-    return std::make_unique<core::PassThroughHandler>();
+    if (sync_policy == "PassThrough") {
+        return std::make_unique<core::PassThroughHandler>();
+    }
+    throw std::invalid_argument("unknown sync_policy '" + sync_policy + "' of node '" +
+                                node_yml["id"].as<std::string>() +
+                                "' (expected PassThrough, ExactTimeSync, ApproximateTimeSync or LatestOnly)");
 }
 
 core::Status ParseYamlNode(
@@ -85,7 +94,7 @@ core::Status ParseYamlNode(
             std::string stream_name = stream_node["name"].as<std::string>();
             size_t capacity = stream_node["capacity"] ? stream_node["capacity"].as<size_t>() : 100;
             core::OverflowPolicy policy = stream_node["policy"] ?
-                ParseOverflowPolicy(stream_node["policy"].as<std::string>()) :
+                ParseOverflowPolicy(stream_node["policy"].as<std::string>(), stream_name) :
                 core::OverflowPolicy::kDropOldest;
 
             auto s = out_graph.AddStream(stream_name, capacity, policy);
